@@ -1,0 +1,38 @@
+version: 2
+
+models:
+  - name: dim_accounts
+    description: One row per customer account with current plan and MRR.
+    columns:
+      - name: account_id
+        tests: [unique, not_null]
+      - name: segment
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["SMB", "Mid-Market", "Enterprise"]
+  - name: fct_mrr_monthly
+    description: Account x month MRR.
+    tests:
+      - dbt_utils_free_unique_combo:
+          arguments:
+            columns: [account_id, month_start]
+  - name: fct_support_tickets
+    columns:
+      - name: ticket_id
+        tests: [unique, not_null]
+      - name: first_response_target_minutes
+        tests: [not_null]
+  - name: fct_invoices
+    columns:
+      - name: invoice_id
+        tests: [unique, not_null]
+  - name: mart_account_health
+    columns:
+      - name: account_id
+        tests: [unique, not_null]
+      - name: risk_status
+        tests:
+          - accepted_values:
+              arguments:
+                values: ["healthy", "watch", "at_risk"]

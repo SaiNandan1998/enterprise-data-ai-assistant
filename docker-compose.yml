@@ -1,0 +1,17 @@
+services:
+  api:
+    build: .
+    env_file: [.env.example]
+    environment:
+      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    ports: ["8000:8000"]
+
+  ui:
+    build: .
+    command: ["streamlit", "run", "ui/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501"]
+    environment:
+      - API_URL=http://api:8000
+    ports: ["8501:8501"]
+    depends_on: [api]

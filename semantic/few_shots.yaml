@@ -1,0 +1,145 @@
+# Curated question -> SQL pairs. The top matches are retrieved (BM25) and inserted into
+# the Text-to-SQL prompt as examples (dynamic few-shot prompting).
+examples:
+  - question: What is our current total MRR?
+    sql: |
+      SELECT SUM(current_mrr) AS total_mrr
+      FROM marts.dim_accounts
+      WHERE is_active
+
+  - question: What is the current ARR by customer segment?
+    sql: |
+      SELECT segment, SUM(current_mrr) * 12 AS arr
+      FROM marts.dim_accounts
+      WHERE is_active
+      GROUP BY segment
+      ORDER BY arr DESC
+
+  - question: Show the monthly MRR trend for 2026.
+    sql: |
+      SELECT month_start, SUM(mrr) AS mrr
+      FROM marts.fct_mrr_monthly
+      WHERE month_start >= DATE '2026-01-01'
+      GROUP BY month_start
+      ORDER BY month_start
+
+  - question: How many active customers do we have in each region?
+    sql: |
+      SELECT region, COUNT(*) AS active_accounts
+      FROM marts.dim_accounts
+      WHERE is_active
+      GROUP BY region
+      ORDER BY active_accounts DESC
+
+  - question: Which are the top 10 accounts by MRR?
+    sql: |
+      SELECT account_name, segment, current_plan, current_mrr
+      FROM marts.dim_accounts
+      WHERE is_active
+      ORDER BY current_mrr DESC
+      LIMIT 10
+
+  - question: How many accounts churned each month in 2026?
+    sql: |
+      SELECT DATE_TRUNC('month', churn_date) AS churn_month, COUNT(*) AS churned_accounts
+      FROM marts.dim_accounts
+      WHERE NOT is_active AND churn_date >= DATE '2026-01-01'
+      GROUP BY churn_month
+      ORDER BY churn_month
+
+  - question: What is the SLA breach rate by priority?
+    sql: |
+      SELECT priority, ROUND(AVG(CASE WHEN is_sla_breached THEN 1 ELSE 0 END) * 100, 1) AS breach_rate_pct,
+             COUNT(*) AS tickets
+      FROM marts.fct_support_tickets
+      GROUP BY priority
+      ORDER BY priority
+
+  - question: Which Enterprise accounts had SLA breaches in October 2026?
+    sql: |
+      SELECT account_name, COUNT(*) AS breached_tickets,
+             SUM(CASE WHEN priority IN ('P1', 'P2') THEN 1 ELSE 0 END) AS breached_p1_p2
+      FROM marts.fct_support_tickets
+      WHERE segment = 'Enterprise' AND is_sla_breached
+        AND created_date BETWEEN DATE '2026-10-01' AND DATE '2026-10-31'
+      GROUP BY account_name
+      ORDER BY breached_tickets DESC
+
+  - question: What is the average first response time in minutes by SLA tier and priority?
+    sql: |
+      SELECT sla_tier, priority, ROUND(AVG(first_response_minutes), 1) AS avg_first_response_min,
+             MAX(first_response_target_minutes) AS target_min
+      FROM marts.fct_support_tickets
+      GROUP BY sla_tier, priority
+      ORDER BY sla_tier, priority
+
+  - question: What are the most common support ticket categories?
+    sql: |
+      SELECT category, COUNT(*) AS tickets
+      FROM marts.fct_support_tickets
+      GROUP BY category
+      ORDER BY tickets DESC
+
+  - question: What is the average CSAT score by segment?
+    sql: |
+      SELECT segment, ROUND(AVG(csat_score), 2) AS avg_csat, COUNT(csat_score) AS responses
+      FROM marts.fct_support_tickets
+      GROUP BY segment
+      ORDER BY avg_csat DESC
+
+  - question: How many accounts are at risk and how much MRR do they represent?
+    sql: |
+      SELECT risk_status, COUNT(*) AS accounts, SUM(current_mrr) AS mrr
+      FROM marts.mart_account_health
+      GROUP BY risk_status
+      ORDER BY mrr DESC
+
+  - question: List the at-risk Enterprise accounts with their health score and CSM.
+    sql: |
+      SELECT account_name, csm_owner, current_mrr, health_score, usage_change_pct,
+             sla_breaches_90d, overdue_invoices
+      FROM marts.mart_account_health
+      WHERE risk_status = 'at_risk' AND segment = 'Enterprise'
+      ORDER BY current_mrr DESC
+
+  - question: Which accounts have overdue invoices and how much is overdue?
+    sql: |
+      SELECT account_name, segment, COUNT(*) AS overdue_invoices, SUM(amount) AS overdue_amount,
+             MAX(days_overdue) AS max_days_overdue
+      FROM marts.fct_invoices
+      WHERE status = 'overdue'
+      GROUP BY account_name, segment
+      ORDER BY overdue_amount DESC
+
+  - question: Which accounts' product usage dropped the most over the last 4 weeks?
+    sql: |
+      SELECT account_name, segment, avg_users_prior_4w, avg_users_last_4w, usage_change_pct
+      FROM marts.mart_account_health
+      WHERE usage_change_pct IS NOT NULL
+      ORDER BY usage_change_pct ASC
+      LIMIT 10
+
+  - question: How much MRR does each CSM manage?
+    sql: |
+      SELECT csm_owner, COUNT(*) AS active_accounts, SUM(current_mrr) AS managed_mrr
+      FROM marts.dim_accounts
+      WHERE is_active
+      GROUP BY csm_owner
+      ORDER BY managed_mrr DESC
+
+  - question: What is the average number of days customers take to pay invoices by segment?
+    sql: |
+      SELECT segment, ROUND(AVG(days_to_pay), 1) AS avg_days_to_pay
+      FROM marts.fct_invoices
+      WHERE status = 'paid'
+      GROUP BY segment
+      ORDER BY avg_days_to_pay DESC
+
+  - question: How many P1 tickets were opened each month in 2026?
+    sql: |
+      SELECT DATE_TRUNC('month', created_date) AS month, COUNT(*) AS p1_tickets,
+             SUM(CASE WHEN is_sla_breached THEN 1 ELSE 0 END) AS p1_breached
+      FROM marts.fct_support_tickets
+      WHERE priority = 'P1' AND created_date >= DATE '2026-01-01'
+      GROUP BY month
+      ORDER BY month

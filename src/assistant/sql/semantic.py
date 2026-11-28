@@ -1,0 +1,55 @@
+"""Loads the semantic layer and renders it into compact prompt context."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+
+import yaml
+
+
+@dataclass
+class SemanticModel:
+    raw: dict
+
+    @property
+    def tables(self) -> list[dict]:
+        return self.raw["tables"]
+
+    @property
+    def allowed_tables(self) -> set[str]:
+        return {t["name"].lower() for t in self.tables}
+
+    @property
+    def pii_columns(self) -> set[str]:
+        return {c["name"].lower() for t in self.tables for c in t["columns"] if c.get("pii")}
+
+    @property
+    def tables_with_pii(self) -> set[str]:
+        return {t["name"].lower() for t in self.tables if any(c.get("pii") for c in t["columns"])}
+
+    def render(self) -> str:
+        lines = [f"Dialect: {self.raw.get('dialect', 'duckdb')}. Data is as of {self.raw.get('as_of_date')}.", ""]
+        for t in self.tables:
+            lines.append(f"TABLE {t['name']} -- {t['description']} (PK: {t.get('primary_key')})")
+            for c in t["columns"]:
+                if c.get("pii"):
+                    continue  # never show PII columns to the model
+                extra = []
+                if c.get("description"):
+                    extra.append(c["description"])
+                if c.get("sample_values"):
+                    extra.append("values: " + ", ".join(map(str, c["sample_values"])))
+                lines.append(f"  - {c['name']} {c['type']}" + (f"  -- {'; '.join(extra)}" if extra else ""))
+            lines.append("")
+        lines.append("JOINS:")
+        lines += [f"  - {r}" for r in self.raw.get("relationships", [])]
+        lines.append("\nMETRIC DEFINITIONS:")
+        lines += [f"  - {m['name']}: {m['definition']}" for m in self.raw.get("metrics", [])]
+        return "\n".join(lines)
+
+
+@lru_cache
+def load_semantic_model(path: Path) -> SemanticModel:
+    return SemanticModel(yaml.safe_load(Path(path).read_text()))

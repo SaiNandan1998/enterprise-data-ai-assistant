@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+data/raw/
+data/*.duckdb
+data/*.duckdb.wal
+data/traces/
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/
+logs/
+evals/results/*.json

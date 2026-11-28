@@ -1,0 +1,131 @@
+# Semantic layer consumed by the Text-to-SQL agent.
+# - Only tables listed here are queryable (allowlist enforced by the SQL guardrail).
+# - Columns tagged `pii: true` can never be selected; the guardrail rejects the query.
+# - `metrics` give the LLM canonical definitions so "MRR", "churn", "SLA breach" mean one thing.
+dialect: duckdb
+as_of_date: "2026-10-31"
+
+tables:
+  - name: marts.dim_accounts
+    description: One row per customer account with firmographics and current subscription state.
+    primary_key: account_id
+    columns:
+      - {name: account_id, type: varchar, description: "Account identifier, e.g. ACC-00012"}
+      - {name: account_name, type: varchar, description: Company name}
+      - {name: industry, type: varchar, sample_values: [Fintech, Healthcare, Retail, Manufacturing, Media, Logistics, Education, Insurance]}
+      - {name: region, type: varchar, sample_values: [NA, EMEA, APAC, LATAM]}
+      - {name: segment, type: varchar, sample_values: [SMB, Mid-Market, Enterprise]}
+      - {name: csm_owner, type: varchar, description: Customer success manager who owns the account}
+      - {name: created_date, type: date}
+      - {name: customer_since, type: date, description: Start date of the first subscription}
+      - {name: current_plan, type: varchar, sample_values: [Starter, Growth, Enterprise]}
+      - {name: sla_tier, type: varchar, sample_values: [Standard, Priority, Premium]}
+      - {name: current_seats, type: integer}
+      - {name: current_mrr, type: decimal, description: Current monthly recurring revenue in USD (0 if churned)}
+      - {name: is_active, type: boolean, description: True if the account has an active subscription}
+      - {name: churn_date, type: date, description: Date the last subscription ended (null if active)}
+      - {name: admin_email, type: varchar, pii: true}
+      - {name: admin_phone, type: varchar, pii: true}
+
+  - name: marts.fct_mrr_monthly
+    description: One row per account per month with an active subscription. Use for MRR trends and growth.
+    primary_key: [account_id, month_start]
+    columns:
+      - {name: account_id, type: varchar}
+      - {name: segment, type: varchar}
+      - {name: region, type: varchar}
+      - {name: month_start, type: date, description: First day of the month}
+      - {name: plan_name, type: varchar}
+      - {name: seats, type: integer}
+      - {name: mrr, type: decimal, description: MRR in USD for that month}
+
+  - name: marts.fct_support_tickets
+    description: One row per support ticket with the SLA target in force when it was opened.
+    primary_key: ticket_id
+    columns:
+      - {name: ticket_id, type: varchar}
+      - {name: account_id, type: varchar}
+      - {name: account_name, type: varchar}
+      - {name: segment, type: varchar}
+      - {name: created_at, type: timestamp}
+      - {name: created_date, type: date}
+      - {name: priority, type: varchar, sample_values: [P1, P2, P3, P4]}
+      - {name: category, type: varchar, sample_values: [Billing, Bug, Integration, Performance, Access/SSO, Feature Request, Data Export]}
+      - {name: status, type: varchar, sample_values: [open, resolved]}
+      - {name: plan_name, type: varchar}
+      - {name: sla_tier, type: varchar}
+      - {name: first_response_minutes, type: integer}
+      - {name: first_response_target_minutes, type: integer}
+      - {name: is_sla_breached, type: boolean, description: First response exceeded the SLA target}
+      - {name: service_credit_pct, type: integer, description: Credit % of monthly fee owed per breached ticket under the SLA policy}
+      - {name: resolution_hours, type: decimal}
+      - {name: csat_score, type: integer, description: 1-5 customer satisfaction, null if no survey}
+
+  - name: marts.fct_invoices
+    description: One row per monthly invoice.
+    primary_key: invoice_id
+    columns:
+      - {name: invoice_id, type: varchar}
+      - {name: account_id, type: varchar}
+      - {name: account_name, type: varchar}
+      - {name: segment, type: varchar}
+      - {name: invoice_date, type: date}
+      - {name: amount, type: decimal}
+      - {name: status, type: varchar, sample_values: [paid, open, overdue]}
+      - {name: paid_date, type: date}
+      - {name: days_to_pay, type: integer}
+      - {name: is_unpaid, type: boolean}
+      - {name: days_overdue, type: integer}
+
+  - name: marts.fct_product_usage_weekly
+    description: One row per account per week of product usage.
+    primary_key: [account_id, week_start]
+    columns:
+      - {name: account_id, type: varchar}
+      - {name: week_start, type: date}
+      - {name: active_users, type: integer}
+      - {name: events, type: bigint}
+      - {name: features_used, type: integer}
+
+  - name: marts.mart_account_health
+    description: Health snapshot for currently active accounts (usage trend, SLA breaches, CSAT, overdue invoices).
+    primary_key: account_id
+    columns:
+      - {name: account_id, type: varchar}
+      - {name: account_name, type: varchar}
+      - {name: segment, type: varchar}
+      - {name: region, type: varchar}
+      - {name: csm_owner, type: varchar}
+      - {name: current_plan, type: varchar}
+      - {name: current_mrr, type: decimal}
+      - {name: avg_users_last_4w, type: decimal}
+      - {name: avg_users_prior_4w, type: decimal}
+      - {name: usage_change_pct, type: decimal, description: "% change in avg weekly active users, last 4 weeks vs prior 4"}
+      - {name: tickets_90d, type: integer}
+      - {name: sla_breaches_90d, type: integer}
+      - {name: avg_csat_90d, type: decimal}
+      - {name: overdue_invoices, type: integer}
+      - {name: overdue_amount, type: decimal}
+      - {name: health_score, type: integer, description: 0-100, higher is healthier}
+      - {name: risk_status, type: varchar, sample_values: [healthy, watch, at_risk]}
+
+relationships:
+  - "marts.dim_accounts.account_id = marts.fct_mrr_monthly.account_id"
+  - "marts.dim_accounts.account_id = marts.fct_support_tickets.account_id"
+  - "marts.dim_accounts.account_id = marts.fct_invoices.account_id"
+  - "marts.dim_accounts.account_id = marts.fct_product_usage_weekly.account_id"
+  - "marts.dim_accounts.account_id = marts.mart_account_health.account_id"
+
+metrics:
+  - name: MRR
+    definition: "sum(mrr) from marts.fct_mrr_monthly for a given month_start; current MRR = sum(current_mrr) from marts.dim_accounts"
+  - name: ARR
+    definition: "12 * MRR"
+  - name: churned accounts
+    definition: "accounts in marts.dim_accounts where is_active = false; churn month = date_trunc('month', churn_date)"
+  - name: SLA breach rate
+    definition: "avg(case when is_sla_breached then 1 else 0 end) from marts.fct_support_tickets"
+  - name: at-risk accounts
+    definition: "marts.mart_account_health where risk_status = 'at_risk'"
+  - name: last month
+    definition: "relative to as_of_date 2026-10-31, last full month = 2026-10-01 to 2026-10-31"

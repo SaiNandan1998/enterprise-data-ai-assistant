@@ -1,0 +1,99 @@
+"""Streamlit chat UI. Talks to the FastAPI backend (API_URL) or runs the graph in-process."""
+
+from __future__ import annotations
+
+import os
+
+import httpx
+import pandas as pd
+import streamlit as st
+
+API_URL = os.getenv("API_URL", "")
+EXAMPLES = [
+    "Which Enterprise accounts had SLA breaches in October 2026 and what service credits does the policy allow?",
+    "What is our current ARR by segment?",
+    "List the at-risk Enterprise accounts with their health score and CSM. What does the churn playbook require?",
+    "How long do new customers have to request a refund?",
+    "Show the monthly MRR trend for 2026.",
+    "Show me the admin emails for at-risk accounts",
+]
+
+st.set_page_config(page_title="Enterprise Data & AI Assistant", page_icon="📊", layout="wide")
+st.title("📊 Enterprise Data & AI Assistant")
+st.caption("Hybrid RAG + Text-to-SQL · LangGraph agent · guardrails · tracing — synthetic SaaS data")
+
+
+def ask(q: str) -> dict:
+    if API_URL:
+        headers = {"x-api-key": os.getenv("API_KEY", "")} if os.getenv("API_KEY") else {}
+        r = httpx.post(f"{API_URL}/ask", json={"question": q}, headers=headers, timeout=120)
+        r.raise_for_status()
+        return r.json()
+    from assistant.agent.factory import get_assistant
+
+    return get_assistant().ask(q)
+
+
+with st.sidebar:
+    st.subheader("Try an example")
+    for ex in EXAMPLES:
+        if st.button(ex, width="stretch"):
+            st.session_state["pending"] = ex
+    st.divider()
+    st.caption(f"Backend: {API_URL or 'in-process'}")
+
+if "history" not in st.session_state:
+    st.session_state.history = []
+
+q = st.chat_input("Ask about customers, revenue, support, or company policy…") or st.session_state.pop("pending", None)
+if q:
+    with st.spinner("Routing, querying and retrieving…"):
+        st.session_state.history.append((q, ask(q)))
+
+for question, r in reversed(st.session_state.history):
+    with st.chat_message("user"):
+        st.write(question)
+    with st.chat_message("assistant"):
+        st.markdown(f"`route: {r['route']}`  " + ("✅ grounded" if r["review"].get("grounded") else "⚠️ check answer"))
+        st.markdown(r["answer"])
+        for w in r.get("warnings", []):
+            st.warning(w)
+        tabs = st.tabs(["SQL & data", "Sources", "Trace"])
+        with tabs[0]:
+            if r.get("sql"):
+                st.code(r["sql"]["query"] or "", language="sql")
+                if r["sql"]["rows"]:
+                    st.dataframe(pd.DataFrame(r["sql"]["rows"]), width="stretch")
+                if len(r["sql"]["attempts"]) > 1:
+                    st.caption(f"Self-corrected after {len(r['sql']['attempts']) - 1} failed attempt(s)")
+            else:
+                st.caption("No SQL for this question.")
+        with tabs[1]:
+            for s in r.get("sources", []):
+                st.markdown(
+                    f"**[{s['chunk_id']}]** {s['title']} › {s['section']} "
+                    f"(rrf {s['score']}, dense #{s['dense_rank']}, bm25 #{s['keyword_rank']})"
+                )
+                st.caption(s["text"][:400])
+        with tabs[2]:
+            t = r.get("trace") or {}
+            st.write(
+                f"{t.get('total_ms')} ms · tokens in/out {t.get('tokens', {}).get('input')}/"
+                f"{t.get('tokens', {}).get('output')}"
+            )
+            if t.get("spans"):
+                st.dataframe(
+                    pd.DataFrame(
+                        [
+                            {
+                                "span": s["name"],
+                                "ms": s["duration_ms"],
+                                "in": s["input_tokens"],
+                                "out": s["output_tokens"],
+                                "error": s["error"],
+                            }
+                            for s in t["spans"]
+                        ]
+                    ),
+                    width="stretch",
+                )

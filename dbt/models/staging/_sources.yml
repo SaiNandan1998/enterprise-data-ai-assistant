@@ -1,0 +1,14 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Raw CSV extracts landed by scripts/generate_data.py (synthetic data).
+    meta:
+      external_location: "read_csv_auto('{{ env_var('RAW_DATA_DIR', '../data/raw') }}/{name}.csv', header=true)"
+    tables:
+      - name: accounts
+      - name: plans
+      - name: subscriptions
+      - name: invoices
+      - name: product_usage
+      - name: support_tickets

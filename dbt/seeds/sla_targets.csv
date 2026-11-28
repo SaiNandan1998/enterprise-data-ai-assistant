@@ -1,0 +1,13 @@
+sla_tier,priority,first_response_target_minutes,service_credit_pct
+Premium,P1,15,10
+Premium,P2,60,5
+Premium,P3,240,0
+Premium,P4,480,0
+Priority,P1,30,5
+Priority,P2,120,2
+Priority,P3,480,0
+Priority,P4,1440,0
+Standard,P1,60,0
+Standard,P2,240,0
+Standard,P3,1440,0
+Standard,P4,2880,0

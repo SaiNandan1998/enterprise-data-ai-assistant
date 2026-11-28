@@ -1,0 +1,109 @@
+"""Text-to-SQL agent: semantic-layer context + dynamic few-shots -> LLM -> guardrails ->
+execute -> on fixable errors, self-correct by feeding the error back (bounded retries)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+from rank_bm25 import BM25Okapi
+
+from assistant.agent.prompts import SQL_SYSTEM, SQL_USER
+from assistant.llm.base import LLMClient
+from assistant.observability.tracing import Trace
+from assistant.rag.text import tokenize
+from assistant.sql.guardrails import SQLGuardrailError, validate_sql
+from assistant.sql.semantic import SemanticModel
+from assistant.sql.warehouse import QueryResult, Warehouse
+
+_SQL_BLOCK = re.compile(r"```(?:sql)?\s*(.+?)```", re.S | re.I)
+
+
+def extract_sql(text: str) -> str:
+    m = _SQL_BLOCK.search(text)
+    return (m.group(1) if m else text).strip()
+
+
+@dataclass
+class SQLOutcome:
+    sql: str | None = None
+    result: QueryResult | None = None
+    error: str | None = None
+    blocked: bool = False
+    attempts: list[dict] = field(default_factory=list)
+
+
+class FewShotRetriever:
+    def __init__(self, path: Path):
+        self.examples = yaml.safe_load(Path(path).read_text())["examples"]
+        self.bm25 = BM25Okapi([tokenize(e["question"]) for e in self.examples])
+
+    def top(self, question: str, k: int = 4) -> list[dict]:
+        scores = self.bm25.get_scores(tokenize(question))
+        order = sorted(range(len(self.examples)), key=lambda i: -scores[i])[:k]
+        return [self.examples[i] for i in order]
+
+
+class TextToSQL:
+    def __init__(
+        self,
+        llm: LLMClient,
+        warehouse: Warehouse,
+        semantic: SemanticModel,
+        few_shots: FewShotRetriever,
+        max_rows: int = 200,
+        max_retries: int = 2,
+    ):
+        self.llm, self.wh, self.sem, self.fs = llm, warehouse, semantic, few_shots
+        self.max_rows, self.max_retries = max_rows, max_retries
+        self.system = SQL_SYSTEM.format(schema=semantic.render())
+
+    def run(self, question: str, trace: Trace) -> SQLOutcome:
+        out = SQLOutcome()
+        examples = self.fs.top(question)
+        ex_text = "\n\n".join(
+            f"### Example\nQ: {e['question']}\nSQL:\n```sql\n{e['sql'].strip()}\n```" for e in examples
+        )
+        feedback = ""
+        for attempt in range(1 + self.max_retries):
+            with trace.span("sql.generate", attempt=attempt) as sp:
+                r = self.llm.complete(
+                    self.system, SQL_USER.format(examples=ex_text, question=question, feedback=feedback)
+                )
+                sp.input_tokens, sp.output_tokens = r.input_tokens, r.output_tokens
+                candidate = extract_sql(r.text)
+                sp.metadata["sql"] = candidate
+            record = {"attempt": attempt, "sql": candidate}
+            try:
+                with trace.span("sql.guardrail"):
+                    v = validate_sql(
+                        candidate,
+                        self.sem.allowed_tables,
+                        self.sem.pii_columns,
+                        self.max_rows,
+                        self.sem.tables_with_pii,
+                    )
+                with trace.span("sql.execute", tables=v.tables) as sp:
+                    res = self.wh.query(v.sql)
+                    sp.metadata["rows"] = res.row_count
+                out.sql, out.result, out.error = v.sql, res, None
+                out.attempts.append(record | {"status": "ok"})
+                return out
+            except SQLGuardrailError as e:
+                out.attempts.append(
+                    record | {"status": "blocked" if e.kind == "safety" else "invalid", "error": str(e)}
+                )
+                out.sql, out.error = candidate, str(e)
+                if e.kind == "safety":
+                    out.blocked = True
+                    return out
+            except Exception as e:  # execution error (bad column, type mismatch...)
+                out.attempts.append(record | {"status": "error", "error": str(e)})
+                out.sql, out.error = candidate, f"{type(e).__name__}: {e}"
+            feedback = (
+                f"PREVIOUS ATTEMPT:\n```sql\n{candidate}\n```\nERROR: {out.error}\n"
+                "Fix the query and return only the corrected SQL."
+            )
+        return out

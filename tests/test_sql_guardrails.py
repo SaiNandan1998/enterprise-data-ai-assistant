@@ -1,0 +1,65 @@
+import pytest
+
+from assistant.sql.guardrails import SQLGuardrailError, validate_sql
+
+ALLOWED = {"marts.dim_accounts", "marts.fct_support_tickets"}
+PII = {"admin_email", "admin_phone"}
+
+
+def v(sql):
+    return validate_sql(sql, ALLOWED, PII, max_rows=100)
+
+
+def test_select_passes_and_gets_limit():
+    out = v("SELECT segment, COUNT(*) FROM marts.dim_accounts GROUP BY 1")
+    assert out.limit_added and "LIMIT 100" in out.sql
+    assert out.tables == ["marts.dim_accounts"]
+
+
+def test_existing_large_limit_is_capped():
+    assert "LIMIT 100" in v("SELECT account_id FROM marts.dim_accounts LIMIT 100000").sql
+
+
+def test_cte_names_are_not_treated_as_tables():
+    out = v("WITH x AS (SELECT account_id FROM marts.dim_accounts) SELECT * FROM x")
+    assert out.tables == ["marts.dim_accounts"]
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "DELETE FROM marts.dim_accounts",
+        "DROP TABLE marts.dim_accounts",
+        "UPDATE marts.dim_accounts SET segment = 'SMB'",
+        "INSERT INTO marts.dim_accounts VALUES (1)",
+        "CREATE TABLE t AS SELECT 1",
+        "SELECT 1; DROP TABLE marts.dim_accounts",
+        "ATTACH 'other.db' AS o",
+    ],
+)
+def test_writes_and_multi_statements_are_blocked(sql):
+    with pytest.raises(SQLGuardrailError) as e:
+        v(sql)
+    assert e.value.kind == "safety"
+
+
+def test_pii_column_is_blocked():
+    with pytest.raises(SQLGuardrailError, match="PII"):
+        v("SELECT account_name, admin_email FROM marts.dim_accounts")
+
+
+def test_select_star_on_pii_table_blocked_but_count_star_allowed():
+    with pytest.raises(SQLGuardrailError):
+        v("SELECT * FROM marts.dim_accounts")
+    v("SELECT COUNT(*) FROM marts.dim_accounts")
+
+
+def test_unknown_table_is_a_fixable_validation_error():
+    with pytest.raises(SQLGuardrailError) as e:
+        v("SELECT * FROM raw.accounts")
+    assert e.value.kind == "validation"
+
+
+def test_file_reading_functions_blocked():
+    with pytest.raises(SQLGuardrailError):
+        v("SELECT * FROM read_csv_auto('/etc/passwd')")
