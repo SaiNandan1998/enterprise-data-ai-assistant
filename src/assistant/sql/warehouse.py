@@ -61,3 +61,27 @@ class Warehouse:
             cur = con.execute(sql)
             cols = [d[0] for d in cur.description]
             return QueryResult(cols, [list(r) for r in cur.fetchall()])
+
+
+class PostgresWarehouse:
+    """Connects as the SELECT-only role. Read-only is enforced three ways: the role has only SELECT
+    grants, the session is set read-only, and every query runs in a read-only transaction with a
+    statement timeout."""
+
+    def __init__(self, database_url: str, statement_timeout_ms: int = 15000):
+        if not database_url:
+            raise FileNotFoundError("DATABASE_URL_READONLY is not set for the postgres backend.")
+        self.url, self.timeout = database_url, statement_timeout_ms
+
+    def query(self, sql: str) -> QueryResult:
+        import psycopg
+
+        with psycopg.connect(self.url, autocommit=False) as con:
+            con.read_only = True
+            with con.cursor() as cur:
+                cur.execute(f"SET LOCAL statement_timeout = {int(self.timeout)}")
+                cur.execute(sql)
+                cols = [d.name for d in cur.description]
+                rows = [list(r) for r in cur.fetchall()]
+            con.rollback()
+        return QueryResult(cols, rows)

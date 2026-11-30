@@ -1,0 +1,37 @@
+name: Eval with a real LLM
+
+# Benchmarks a real model on the labeled eval set and posts the scorecard to the job summary.
+# Secrets: ANTHROPIC_API_KEY and/or OPENAI_API_KEY; NEON_DATABASE_URL_READONLY for backend=postgres.
+on:
+  workflow_dispatch:
+    inputs:
+      provider: {description: "anthropic | openai", default: "anthropic", required: true}
+      model: {description: "model id (blank = provider default)", default: "", required: false}
+      backend: {description: "duckdb | postgres (Neon)", default: "postgres", required: true}
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    env:
+      LLM_PROVIDER: ${{ inputs.provider }}
+      LLM_MODEL: ${{ inputs.model }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      WAREHOUSE_BACKEND: ${{ inputs.backend }}
+      DATABASE_URL_READONLY: ${{ secrets.NEON_DATABASE_URL_READONLY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.11", cache: pip}
+      - run: pip install -e ".[dev,anthropic,openai]"
+      - name: Local warehouse (duckdb backend only)
+        if: inputs.backend == 'duckdb'
+        run: LLM_PROVIDER=mock assistant bootstrap
+      - name: Run evals
+        run: python evals/run_evals.py
+      - name: Scorecard
+        if: always()
+        run: cat evals/results/report_*.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "eval-${{ inputs.provider }}-${{ inputs.backend }}", path: evals/results/}

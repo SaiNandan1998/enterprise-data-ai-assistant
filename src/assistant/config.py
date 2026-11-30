@@ -30,10 +30,20 @@ class Settings(BaseSettings):
     embedding_model: str = ""
     embedding_dim: int = 512  # used by the hashing embedder
 
+    # --- Backends
+    # duckdb   : embedded, zero-setup (local dev, tests, CI)
+    # postgres : Postgres + pgvector (Neon / Supabase / docker). The assistant connects as the
+    #            SELECT-only role (DATABASE_URL_READONLY); ETL/dbt use DATABASE_URL (admin).
+    warehouse_backend: Literal["duckdb", "postgres"] = "duckdb"
+    database_url: str = ""
+    database_url_readonly: str = ""
+    ai_readonly_password: str = "ai_readonly_local"  # only used when bootstrap creates the role locally
+
     # --- Paths
     duckdb_path: Path = ROOT / "data" / "warehouse.duckdb"
     vector_db_path: Path = ROOT / "data" / "vectors.duckdb"
     knowledge_base_dir: Path = ROOT / "knowledge_base"
+    knowledge_base_format: Literal["pdf", "markdown"] = "pdf"
     semantic_model_path: Path = ROOT / "semantic" / "semantic_model.yaml"
     few_shots_path: Path = ROOT / "semantic" / "few_shots.yaml"
     trace_dir: Path = ROOT / "data" / "traces"

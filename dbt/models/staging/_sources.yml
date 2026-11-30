@@ -2,7 +2,10 @@ version: 2
 
 sources:
   - name: raw
-    description: Raw CSV extracts landed by scripts/generate_data.py (synthetic data).
+    schema: raw
+    description: >
+      Raw CSV extracts from scripts/generate_data.py (synthetic). On duckdb they are read straight from
+      the CSV files (external_location); on postgres they are COPY-loaded into schema raw.
     meta:
       external_location: "read_csv_auto('{{ env_var('RAW_DATA_DIR', '../data/raw') }}/{name}.csv', header=true)"
     tables:

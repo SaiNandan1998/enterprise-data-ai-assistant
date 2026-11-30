@@ -17,7 +17,7 @@ class AnthropicClient(LLMClient):
         import anthropic
 
         self.client = anthropic.Anthropic(api_key=s.anthropic_api_key or None)
-        self.model = s.llm_model or "claude-sonnet-4-5"
+        self.model = s.llm_model or "claude-sonnet-5-5"
         self.s = s
 
     def complete(self, system, user, *, max_tokens=None, temperature=None):

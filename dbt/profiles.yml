@@ -1,7 +1,17 @@
 saas_warehouse:
-  target: dev
+  target: duckdb
   outputs:
-    dev:
+    duckdb:
       type: duckdb
       path: "{{ env_var('DUCKDB_PATH', '../data/warehouse.duckdb') }}"
+      threads: 4
+    postgres:
+      type: postgres
+      host: "{{ env_var('PGHOST', 'localhost') }}"
+      port: "{{ env_var('PGPORT', '5432') | as_number }}"
+      user: "{{ env_var('PGUSER', 'postgres') }}"
+      password: "{{ env_var('PGPASSWORD', '') }}"
+      dbname: "{{ env_var('PGDATABASE', 'postgres') }}"
+      schema: public
+      sslmode: "{{ env_var('PGSSLMODE', 'prefer') }}"
       threads: 4

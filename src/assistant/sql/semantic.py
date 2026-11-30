@@ -29,8 +29,9 @@ class SemanticModel:
     def tables_with_pii(self) -> set[str]:
         return {t["name"].lower() for t in self.tables if any(c.get("pii") for c in t["columns"])}
 
-    def render(self) -> str:
-        lines = [f"Dialect: {self.raw.get('dialect', 'duckdb')}. Data is as of {self.raw.get('as_of_date')}.", ""]
+    def render(self, dialect: str | None = None) -> str:
+        d = {"postgres": "PostgreSQL", "duckdb": "DuckDB"}.get(dialect or self.raw.get("dialect", "duckdb"), dialect)
+        lines = [f"Dialect: {d}. Data is as of {self.raw.get('as_of_date')}.", ""]
         for t in self.tables:
             lines.append(f"TABLE {t['name']} -- {t['description']} (PK: {t.get('primary_key')})")
             for c in t["columns"]:

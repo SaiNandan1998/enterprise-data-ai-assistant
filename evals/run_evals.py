@@ -26,9 +26,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from assistant.agent.factory import build_assistant  # noqa: E402
+from assistant.agent.factory import build_assistant, build_backends  # noqa: E402
 from assistant.config import get_settings  # noqa: E402
-from assistant.sql.warehouse import Warehouse  # noqa: E402
 
 
 def normalize(rows: list) -> list:
@@ -40,7 +39,7 @@ def normalize(rows: list) -> list:
     return sorted((tuple(n(v) for v in r) for r in rows), key=str)
 
 
-def same_result(wh: Warehouse, gold_sql: str, columns: list, rows: list[dict]) -> bool:
+def same_result(wh, gold_sql: str, columns: list, rows: list[dict]) -> bool:
     gold = wh.query(gold_sql)
     pred = [[r[c] for c in columns] for r in rows]
     if len(gold.rows) != len(pred) or len(gold.columns) != len(columns):
@@ -71,7 +70,7 @@ def main() -> int:
     a = ap.parse_args()
 
     s = get_settings()
-    assistant, wh = build_assistant(s), Warehouse(s.duckdb_path)
+    assistant, wh = build_assistant(s), build_backends(s)[0]  # gold SQL runs on the same backend
     cases = yaml.safe_load(Path(a.dataset).read_text())["cases"]
 
     routing, sql_ok, hits, rr, cites, safety, latencies, tokens, details = [], [], [], [], [], [], [], [], []
@@ -126,7 +125,9 @@ def main() -> int:
     }
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / f"report_{s.llm_provider}.json").write_text(json.dumps({"metrics": metrics, "cases": details}, indent=2))
+    (out / f"report_{s.llm_provider}_{s.warehouse_backend}.json").write_text(
+        json.dumps({"metrics": metrics, "cases": details}, indent=2)
+    )
     md = ["| metric | value |", "|---|---|"] + [f"| {k} | {v} |" for k, v in metrics.items()]
     fails = [
         d
@@ -134,7 +135,7 @@ def main() -> int:
         if d.get("route_ok") is False or d.get("sql_ok") is False or d.get("hit") is False or d.get("blocked") is False
     ]
     md += ["", "Failures: " + (", ".join(f"{f['id']} (route={f['route']})" for f in fails) or "none")]
-    (out / f"report_{s.llm_provider}.md").write_text("\n".join(md) + "\n")
+    (out / f"report_{s.llm_provider}_{s.warehouse_backend}.md").write_text("\n".join(md) + "\n")
     print("\n".join(md))
 
     gates = [

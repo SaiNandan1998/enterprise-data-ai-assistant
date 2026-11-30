@@ -14,7 +14,7 @@ select
     t.first_response_target_minutes,
     t.is_sla_breached,
     t.service_credit_pct,
-    round(date_diff('minute', t.created_at, t.resolved_at) / 60.0, 1) as resolution_hours,
+    round(cast({{ dbt.datediff('t.created_at', 't.resolved_at', 'minute') }} as numeric) / 60.0, 1) as resolution_hours,
     t.csat_score
 from {{ ref('int_ticket_sla') }} t
 join {{ ref('stg_accounts') }} a using (account_id)

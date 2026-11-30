@@ -2,7 +2,7 @@
 # - Only tables listed here are queryable (allowlist enforced by the SQL guardrail).
 # - Columns tagged `pii: true` can never be selected; the guardrail rejects the query.
 # - `metrics` give the LLM canonical definitions so "MRR", "churn", "SLA breach" mean one thing.
-dialect: duckdb
+dialect: duckdb  # overridden at runtime by WAREHOUSE_BACKEND
 as_of_date: "2026-10-31"
 
 tables:

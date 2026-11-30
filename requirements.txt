@@ -1,0 +1,2 @@
+# Used by Streamlit Community Cloud (and handy for plain `pip install -r`).
+.[ui,anthropic,openai]

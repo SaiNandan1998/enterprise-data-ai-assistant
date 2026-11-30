@@ -1,17 +1,31 @@
 from pathlib import Path
 
-from assistant.rag.chunking import chunk_document, window
+from assistant.rag.chunking import chunk_markdown, chunk_pdf, window
 from assistant.rag.embeddings import HashingEmbedder
 from assistant.rag.retriever import rrf_fuse
 
 KB = Path(__file__).resolve().parents[1] / "knowledge_base"
 
 
-def test_chunks_carry_doc_and_section():
-    chunks = chunk_document(KB / "sla_policy.md")
+def test_markdown_chunks_carry_doc_and_section():
+    chunks = chunk_markdown(KB / "source" / "sla_policy.md")
     assert all(c.doc_id == "sla-policy" for c in chunks)
     assert any("Service credits" in c.section for c in chunks)
     assert chunks[0].embed_text.startswith("Customer Support SLA Policy >")
+
+
+def test_pdf_chunks_have_sections_pages_and_no_footer():
+    chunks = chunk_pdf(KB / "pdf" / "sla_policy.pdf")
+    assert {c.doc_id for c in chunks} == {"sla-policy"}
+    assert chunks[0].title == "Customer Support SLA Policy"
+    assert any(c.section == "Service credits for missed first-response targets" for c in chunks)
+    assert all(c.page and c.page >= 1 for c in chunks)
+    assert not any("Internal - Page" in c.text for c in chunks)
+
+
+def test_pdf_numbered_list_items_are_not_mistaken_for_headings():
+    sections = {c.section for c in chunk_pdf(KB / "pdf" / "support_escalation_runbook.pdf")}
+    assert sections == {"P1 incidents", "Escalation paths by category", "Repeat breaches"}
 
 
 def test_window_overlap_respects_word_boundaries():

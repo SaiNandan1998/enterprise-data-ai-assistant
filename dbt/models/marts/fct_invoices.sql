@@ -7,9 +7,9 @@ select
     i.amount,
     i.status,
     i.paid_date,
-    date_diff('day', i.invoice_date, i.paid_date)                      as days_to_pay,
+    {{ dbt.datediff('i.invoice_date', 'i.paid_date', 'day') }}        as days_to_pay,
     i.status in ('open', 'overdue')                                    as is_unpaid,
     case when i.status = 'overdue'
-         then date_diff('day', i.invoice_date, date '{{ var("as_of_date") }}') end as days_overdue
+         then {{ dbt.datediff('i.invoice_date', "cast('" ~ var('as_of_date') ~ "' as date)", 'day') }} end as days_overdue
 from {{ ref('stg_invoices') }} i
 join {{ ref('stg_accounts') }} a using (account_id)

@@ -106,7 +106,12 @@ class AssistantGraph:
                 "citations": [],
             }
         chunks = st.get("chunks", [])
-        docs = "\n".join(f"[{c.citation}] ({c.chunk.title} > {c.chunk.section})\n{c.chunk.text}" for c in chunks)
+        docs = "\n".join(
+            f"[{c.citation}] ({c.chunk.title} > {c.chunk.section}"
+            + (f", p. {c.chunk.page}" if c.chunk.page else "")
+            + f")\n{c.chunk.text}"
+            for c in chunks
+        )
         table = (
             sql.result.to_markdown() if sql and sql.result else (f"(query failed: {sql.error})" if sql else "(no SQL)")
         )
@@ -222,6 +227,8 @@ class AssistantGraph:
                     "chunk_id": c.citation,
                     "title": c.chunk.title,
                     "section": c.chunk.section,
+                    "page": c.chunk.page,
+                    "source": c.chunk.metadata.get("source"),
                     "score": c.score,
                     "dense_rank": c.dense_rank,
                     "keyword_rank": c.keyword_rank,

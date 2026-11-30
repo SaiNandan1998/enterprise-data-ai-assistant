@@ -1,11 +1,11 @@
 -- Customer health snapshot as of var('as_of_date'). One row per currently active account.
-{% set as_of = "date '" ~ var('as_of_date') ~ "'" %}
+{% set as_of = "cast('" ~ var('as_of_date') ~ "' as date)" %}
 with usage as (
     select
         account_id,
-        avg(case when week_start >  {{ as_of }} - interval 28 day then active_users end) as avg_users_last_4w,
-        avg(case when week_start <= {{ as_of }} - interval 28 day
-                  and week_start >  {{ as_of }} - interval 56 day then active_users end) as avg_users_prior_4w
+        avg(case when week_start >  {{ as_of }} - interval '28 days' then active_users end) as avg_users_last_4w,
+        avg(case when week_start <= {{ as_of }} - interval '28 days'
+                  and week_start >  {{ as_of }} - interval '56 days' then active_users end) as avg_users_prior_4w
     from {{ ref('fct_product_usage_weekly') }}
     group by 1
 ),
@@ -16,7 +16,7 @@ tickets as (
         count(*) filter (where is_sla_breached)               as sla_breaches_90d,
         avg(csat_score)                                       as avg_csat_90d
     from {{ ref('fct_support_tickets') }}
-    where created_at > {{ as_of }} - interval 90 day
+    where created_at > {{ as_of }} - interval '90 days'
     group by 1
 ),
 billing as (

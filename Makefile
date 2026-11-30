@@ -1,10 +1,16 @@
-.PHONY: install bootstrap ingest test lint eval api ui docker-up clean
+.PHONY: install pdfs bootstrap bootstrap-pg ingest test lint eval api ui docker-up clean
 
 install:
 	pip install -e ".[all]"
 
-bootstrap:          ## synthetic data -> dbt warehouse -> document index
+pdfs:               ## re-render knowledge_base/pdf from the markdown sources
+	python scripts/build_pdfs.py
+
+bootstrap:          ## synthetic data -> dbt warehouse -> document index (DuckDB)
 	assistant bootstrap
+
+bootstrap-pg:       ## same, into Postgres + pgvector (needs DATABASE_URL)
+	WAREHOUSE_BACKEND=postgres assistant bootstrap
 
 ingest:
 	assistant ingest

@@ -41,6 +41,21 @@ FORBIDDEN_FUNCS = {
     "httpfs",
     "getenv",
     "sniff_csv",
+    # postgres file / server / session manipulation
+    "pg_read_file",
+    "pg_read_binary_file",
+    "pg_ls_dir",
+    "pg_stat_file",
+    "lo_import",
+    "lo_export",
+    "dblink",
+    "dblink_exec",
+    "pg_sleep",
+    "set_config",
+    "pg_terminate_backend",
+    "pg_cancel_backend",
+    "pg_reload_conf",
+    "query_to_xml",
 }
 
 
@@ -60,14 +75,19 @@ class ValidatedSQL:
 
 
 def validate_sql(
-    sql: str, allowed_tables: set[str], pii_columns: set[str], max_rows: int, tables_with_pii: set[str] | None = None
+    sql: str,
+    allowed_tables: set[str],
+    pii_columns: set[str],
+    max_rows: int,
+    tables_with_pii: set[str] | None = None,
+    dialect: str = "duckdb",
 ) -> ValidatedSQL:
     tables_with_pii = tables_with_pii if tables_with_pii is not None else {"marts.dim_accounts"}
     sql = sql.strip().rstrip(";").strip()
     if not sql:
         raise SQLGuardrailError("Empty SQL.")
     try:
-        statements = sqlglot.parse(sql, read="duckdb")
+        statements = sqlglot.parse(sql, read=dialect)
     except sqlglot.errors.ParseError as e:
         raise SQLGuardrailError(f"SQL does not parse: {e}") from e
     if len(statements) != 1 or statements[0] is None:
@@ -130,6 +150,4 @@ def validate_sql(
                     tree = tree.limit(max_rows)
             except (AttributeError, ValueError, TypeError):
                 pass
-    return ValidatedSQL(
-        sql=tree.sql(dialect="duckdb", pretty=True), tables=sorted(set(tables)), limit_added=limit_added
-    )
+    return ValidatedSQL(sql=tree.sql(dialect=dialect, pretty=True), tables=sorted(set(tables)), limit_added=limit_added)

@@ -1,17 +1,32 @@
+# Full local stack on Postgres + pgvector:  docker compose up --build
 services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment: {POSTGRES_PASSWORD: postgres, POSTGRES_DB: lumora}
+    ports: ["5432:5432"]
+    healthcheck: {test: ["CMD", "pg_isready", "-U", "postgres"], interval: 5s, retries: 10}
+
+  bootstrap:  # one-shot: roles/schemas -> raw load -> dbt build -> pgvector ingest
+    build: .
+    command: ["assistant", "bootstrap"]
+    environment: &pg
+      WAREHOUSE_BACKEND: postgres
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/lumora
+      DATABASE_URL_READONLY: postgresql://ai_readonly:ai_readonly_local@db:5432/lumora
+      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on: {db: {condition: service_healthy}}
+
   api:
     build: .
-    env_file: [.env.example]
-    environment:
-      - LLM_PROVIDER=${LLM_PROVIDER:-mock}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    environment: *pg
     ports: ["8000:8000"]
+    depends_on: {bootstrap: {condition: service_completed_successfully}}
 
   ui:
     build: .
     command: ["streamlit", "run", "ui/streamlit_app.py", "--server.address=0.0.0.0", "--server.port=8501"]
-    environment:
-      - API_URL=http://api:8000
+    environment: {API_URL: "http://api:8000"}
     ports: ["8501:8501"]
     depends_on: [api]

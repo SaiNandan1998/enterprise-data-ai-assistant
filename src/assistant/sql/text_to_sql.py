@@ -16,7 +16,7 @@ from assistant.observability.tracing import Trace
 from assistant.rag.text import tokenize
 from assistant.sql.guardrails import SQLGuardrailError, validate_sql
 from assistant.sql.semantic import SemanticModel
-from assistant.sql.warehouse import QueryResult, Warehouse
+from assistant.sql.warehouse import QueryResult
 
 _SQL_BLOCK = re.compile(r"```(?:sql)?\s*(.+?)```", re.S | re.I)
 
@@ -50,15 +50,17 @@ class TextToSQL:
     def __init__(
         self,
         llm: LLMClient,
-        warehouse: Warehouse,
+        warehouse,
         semantic: SemanticModel,
         few_shots: FewShotRetriever,
         max_rows: int = 200,
         max_retries: int = 2,
+        dialect: str = "duckdb",
     ):
         self.llm, self.wh, self.sem, self.fs = llm, warehouse, semantic, few_shots
-        self.max_rows, self.max_retries = max_rows, max_retries
-        self.system = SQL_SYSTEM.format(schema=semantic.render())
+        self.max_rows, self.max_retries, self.dialect = max_rows, max_retries, dialect
+        engine = "PostgreSQL" if dialect == "postgres" else "DuckDB"
+        self.system = SQL_SYSTEM.format(schema=semantic.render(dialect)).replace("DuckDB SQL", f"{engine} SQL")
 
     def run(self, question: str, trace: Trace) -> SQLOutcome:
         out = SQLOutcome()
@@ -84,6 +86,7 @@ class TextToSQL:
                         self.sem.pii_columns,
                         self.max_rows,
                         self.sem.tables_with_pii,
+                        self.dialect,
                     )
                 with trace.span("sql.execute", tables=v.tables) as sp:
                     res = self.wh.query(v.sql)

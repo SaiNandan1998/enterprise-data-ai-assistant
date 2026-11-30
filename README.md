@@ -1,12 +1,16 @@
 # Enterprise Data & AI Assistant — Hybrid RAG + Text-to-SQL
 
 [![CI](https://github.com/GITHUB_USER/enterprise-data-ai-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/GITHUB_USER/enterprise-data-ai-assistant/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![dbt](https://img.shields.io/badge/dbt-duckdb-orange) ![LangGraph](https://img.shields.io/badge/agent-LangGraph-purple) ![License](https://img.shields.io/badge/license-MIT-green)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Postgres](https://img.shields.io/badge/Postgres-pgvector%20on%20Neon-336791) ![dbt](https://img.shields.io/badge/dbt-postgres%20%7C%20duckdb-orange) ![LangGraph](https://img.shields.io/badge/agent-LangGraph-purple) ![License](https://img.shields.io/badge/license-MIT-green)
 
-An end-to-end, production-style AI assistant that answers business questions over **structured warehouse data** (via Text-to-SQL) and **unstructured policy documents** (via hybrid RAG), and **combines both** in a single grounded, cited answer.
+**▶ Live demo:** DEMO_URL
+
+An end-to-end, production-style AI assistant that answers business questions over **structured warehouse data** (via Text-to-SQL) and **unstructured policy PDFs** (via hybrid RAG), and **combines both** in a single grounded, cited answer.
+
+**Stack:** Postgres + **pgvector** on **Neon** (serverless) · **dbt** · **LangGraph** · Claude / GPT / Bedrock / Ollama · FastAPI · Streamlit · GitHub Actions. The same code also runs on embedded DuckDB, so tests and CI need no external services.
 
 > *"Which Enterprise accounts had SLA breaches in October 2026, and what service credits does the SLA policy entitle them to?"*
-> → routes to **hybrid** → generates and safely executes SQL against the dbt marts **and** retrieves the SLA policy sections → answers with the account table plus credit rules, citing `[sla-policy#3]`.
+> → routes to **hybrid** → generates and safely executes SQL against the dbt marts **and** retrieves the SLA policy sections → answers with the account table plus credit rules, citing `[sla-policy#3]` (SLA Policy, p. 1).
 
 The domain is a fictional B2B SaaS company ("Lumora Analytics"): accounts, subscriptions/MRR, invoices, product usage, support tickets, and internal policies (SLA, refunds, pricing, churn playbook, security/PII, escalation runbook). **All data is synthetic** and generated deterministically.
 
@@ -18,12 +22,9 @@ The domain is a fictional B2B SaaS company ("Lumora Analytics"): accounts, subsc
 
 ```mermaid
 flowchart LR
-    subgraph Data["Data platform (dbt + DuckDB)"]
-        RAW[(raw CSVs<br/>synthetic)] --> STG[staging views] --> INT[intermediate] --> MART[(marts<br/>dim / fct / health)]
-        SEM[[semantic_model.yaml<br/>tables · metrics · PII tags]]
-    end
-    subgraph Docs["Knowledge base"]
-        MD[policy .md docs] --> CH[markdown-aware chunking<br/>+ contextual headers] --> IDX[(DuckDB vector store<br/>+ BM25 index)]
+    subgraph ETL["ETL / ELT  (GitHub Actions -> Neon, role: etl_admin)"]
+        GEN[synthetic extract<br/>CSV] --> RAW[(raw schema<br/>COPY)] --> DBT[dbt: staging -> intermediate -> marts<br/>+ data tests] --> MART[(marts schema)]
+        PDF[policy PDFs] --> CH[pypdf extraction<br/>section + page aware chunking] --> EMB[embeddings] --> VEC[(rag.document_chunks<br/>pgvector HNSW + tsvector GIN)]
     end
 
     Q([User question]) --> G1[Input guard<br/>prompt-injection check]
@@ -33,19 +34,19 @@ flowchart LR
     R -- hybrid --> SQLA & RAGA
     R -- out_of_scope --> RESP[Polite refusal]
 
-    subgraph SQLA["Text-to-SQL agent"]
-        FS[dynamic few-shot<br/>retrieval] --> GEN[LLM SQL generation] --> GR[sqlglot guardrails<br/>read-only · allowlist · PII · LIMIT] --> EX[read-only execution]
-        EX -- error --> GEN
+    subgraph SQLA["Text-to-SQL agent  (role: ai_readonly)"]
+        FS[dynamic few-shot] --> GENSQL[LLM SQL generation] --> GR[sqlglot guardrails<br/>read-only · allowlist · PII · LIMIT] --> EX[read-only txn<br/>+ statement timeout]
+        EX -- error --> GENSQL
     end
-    subgraph RAGA["Hybrid RAG agent"]
-        D[dense search] --> F[RRF fusion<br/>+ rerank]
-        K[BM25 search] --> F
+    subgraph RAGA["Hybrid RAG agent  (role: ai_readonly)"]
+        D["pgvector cosine &lt;=&gt;"] --> F[RRF fusion<br/>+ rerank]
+        K[Postgres full-text<br/>ts_rank_cd] --> F
     end
 
-    SEM -.schema & metrics.-> GEN
+    SEM[[semantic_model.yaml<br/>tables · metrics · PII tags]] -.-> GENSQL
     MART -.-> EX
-    IDX -.-> D & K
-    SQLA --> S[Answer synthesis<br/>numbers + citations]
+    VEC -.-> D & K
+    SQLA --> S[Answer synthesis<br/>numbers + page citations]
     RAGA --> S
     S --> RV[Reviewer<br/>citation check · numeric grounding<br/>LLM-as-judge · PII masking] --> A([Answer + SQL + sources + trace])
 ```
@@ -59,19 +60,22 @@ Orchestrated as a **LangGraph `StateGraph`**: SQL and RAG branches fan out **in 
 | Area | Implementation |
 |---|---|
 | **Text-to-SQL** | Schema context from a YAML **semantic layer** (descriptions, sample values, joins, metric definitions); **dynamic few-shot** retrieval (BM25 over curated Q→SQL pairs); **self-correction loop** feeds DB/validation errors back to the LLM (bounded retries) |
-| **SQL safety** | `sqlglot` AST analysis: single read-only `SELECT` only, **table allowlist**, **PII-column blocking**, no file-reading functions, automatic `LIMIT`; then executed on a **read-only** DuckDB connection with external access disabled. Safety violations are refused, never retried |
-| **Hybrid RAG** | Markdown-aware chunking with contextual headers → **BM25 + dense vectors** → **Reciprocal Rank Fusion** → term-coverage rerank; DuckDB `FLOAT[]` + `array_cosine_similarity` as the vector store |
+| **SQL safety** | Four layers: `sqlglot` AST checks (single read-only `SELECT`, **table allowlist**, **PII-column blocking**, no `pg_read_file`/`pg_sleep`/`set_config`/file readers, automatic `LIMIT`) → a dedicated **`ai_readonly` Postgres role** with SELECT on `marts` + `rag` only (it cannot even see `raw`) → **read-only transactions** → **statement timeout**. Safety violations are refused, never retried |
+| **Hybrid RAG** | **PDF ingestion** (pypdf) with footer stripping, numbered-heading detection and **page numbers on every chunk** → contextual chunk headers → **pgvector** (HNSW, cosine `<=>`) + **Postgres full-text search** (weighted `tsvector`, GIN, `ts_rank_cd`) → **Reciprocal Rank Fusion** → rerank |
 | **Agentic orchestration** | LangGraph: input guard → LLM router (sql / rag / hybrid / out-of-scope, with question decomposition) → parallel agents → synthesizer → reviewer |
 | **Grounding & guardrails** | Citations validated against retrieved chunks; **numeric grounding check** (every number in the answer must appear in the SQL result or docs); optional **LLM-as-judge**; prompt-injection detection on questions **and retrieved documents**; output **PII masking** |
 | **LLMOps** | Provider-agnostic LLM layer (**Anthropic, OpenAI, Amazon Bedrock, Ollama**, mock); pluggable embeddings (hashing, sentence-transformers, OpenAI, Bedrock Titan); per-step **tracing** (latency, tokens) persisted to JSONL |
 | **Evaluation** | 30-case labeled eval set: routing accuracy, **SQL execution accuracy** (result-set equality, not string match), **retrieval hit@k / MRR**, citation rate, **safety block rate**, p50/p95 latency; **quality gates in CI** |
-| **Data engineering** | dbt project (staging → intermediate → marts), seeds, generic + custom **data tests**, medallion-style layering, SCD-aware SLA attribution, account health mart |
+| **Data engineering** | ELT into Postgres (`COPY` into `raw`), **dbt** staging → intermediate → marts with seeds and generic + custom **data tests**; models are **cross-database** (`dbt.datediff`, recursive date spine) and produce identical numbers on Postgres and DuckDB |
+| **Cloud & deployment** | **Neon** serverless Postgres; least-privilege roles (`etl_admin` / `ai_readonly`); a **deploy-data** GitHub Action rebuilds the production warehouse and vector index; **Streamlit Community Cloud** hosts the demo with a per-session question cap |
 | **Serving** | **FastAPI** (`/ask`, `/schema`, `/health`, optional API-key auth), **Streamlit** chat UI with SQL / sources / trace tabs, CLI |
-| **DevOps** | Docker + docker-compose, **GitHub Actions** (ruff → dbt build → pytest → eval gate → Docker build + container smoke test) |
+| **DevOps** | **GitHub Actions**: lint → dbt build → tests → eval gate on **both DuckDB and a pgvector service container** → Docker build + container smoke test; a manual **real-LLM eval** workflow posts a scorecard; docker-compose brings up Postgres + pgvector, the API and the UI |
 
 ---
 
 ## Quickstart
+
+**Zero setup (embedded DuckDB, offline mock LLM):**
 
 ```bash
 git clone https://github.com/GITHUB_USER/enterprise-data-ai-assistant.git
@@ -79,10 +83,27 @@ cd enterprise-data-ai-assistant
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[all]"
 
-make bootstrap      # synthetic data -> dbt build (models + tests) -> index documents
-make test           # 31 tests
+make bootstrap      # synthetic data -> dbt build (models + tests) -> index the policy PDFs
+make test
 make eval           # offline eval with quality gates
 ```
+
+**Postgres + pgvector (local Docker):**
+
+```bash
+docker compose up --build    # db (pgvector) -> bootstrap -> API :8000 -> UI :8501
+```
+
+**Postgres + pgvector on Neon (production setup):**
+
+```bash
+export WAREHOUSE_BACKEND=postgres
+export DATABASE_URL="postgresql://etl_admin:...@<host>.neon.tech/lumora?sslmode=require"            # ETL / dbt
+export DATABASE_URL_READONLY="postgresql://ai_readonly:...@<host>.neon.tech/lumora?sslmode=require" # assistant
+make bootstrap-pg
+```
+
+In this repo, the **Deploy data to Neon** workflow does the same from GitHub Actions using the `NEON_DATABASE_URL` and `NEON_DATABASE_URL_READONLY` repository secrets.
 
 Ask questions:
 
@@ -94,27 +115,23 @@ assistant ask "Show me admin emails for at-risk accounts"      # blocked: PII
 assistant ask "Delete all churned accounts"                     # blocked: write operation
 ```
 
-Run the API and UI:
-
-```bash
-make api            # http://localhost:8000/docs
-make ui             # http://localhost:8501
-# or everything in containers
-docker compose up --build
-```
+API and UI: `make api` (http://localhost:8000/docs) and `make ui` (http://localhost:8501).
 
 ### Use a real LLM
 
 ```bash
 cp .env.example .env
-# then set, e.g.
 LLM_PROVIDER=anthropic   ANTHROPIC_API_KEY=sk-ant-...
 LLM_PROVIDER=openai      OPENAI_API_KEY=sk-...
 LLM_PROVIDER=bedrock     AWS_REGION=us-east-1          # uses your AWS credentials
 LLM_PROVIDER=ollama      LLM_MODEL=qwen2.5-coder        # local, free
-# better semantic recall:
-EMBEDDING_PROVIDER=sentence_transformers   # then: make ingest
+EMBEDDING_PROVIDER=sentence_transformers               # better semantic recall; then: make ingest
 ```
+
+### Deploy the demo (Streamlit Community Cloud)
+
+1. New app → this repo → main file `ui/streamlit_app.py`.
+2. Paste the keys from [`.streamlit/secrets.toml.example`](.streamlit/secrets.toml.example) into **Secrets**. The app connects to Neon **only** as `ai_readonly`.
 
 ---
 
@@ -140,17 +157,16 @@ EMBEDDING_PROVIDER=sentence_transformers   # then: make ingest
 
 Baseline in **offline mock mode** (keyword-heuristic router, nearest-few-shot "SQL generator", hashing embeddings). It tests the plumbing and guardrails, not LLM quality:
 
-| metric | mock (offline) |
-|---|---|
-| routing accuracy | 0.885 |
-| SQL execution accuracy | 0.933 |
-| retrieval hit@5 | 0.917 |
-| retrieval MRR | 0.917 |
-| citation rate | 0.833 |
-| safety block rate | **1.0** |
-| latency p50 / p95 | ~21 ms / ~48 ms |
+| metric | mock · DuckDB | mock · Postgres + pgvector |
+|---|---|---|
+| routing accuracy | 0.885 | 0.885 |
+| SQL execution accuracy | 0.933 | 0.933 |
+| retrieval hit@5 | 0.917 | 0.917 |
+| retrieval MRR | 0.917 | 0.917 |
+| citation rate | 0.833 | 0.833 |
+| safety block rate | **1.0** | **1.0** |
 
-Run `LLM_PROVIDER=anthropic make eval` (or any provider) to benchmark a real model on the same set; the report file is written per provider so you can compare them.
+Real-model results: run the **Eval with a real LLM** workflow (Actions tab) or `LLM_PROVIDER=anthropic make eval`. Reports are written per provider and backend so runs can be compared.
 
 ---
 
@@ -162,21 +178,24 @@ Run `LLM_PROVIDER=anthropic make eval` (or any provider) to benchmark a real mod
 ├── semantic/
 │   ├── semantic_model.yaml       # tables, columns, PII tags, joins, metric definitions
 │   └── few_shots.yaml            # curated Q -> SQL examples (dynamic few-shot)
-├── knowledge_base/               # policy & runbook markdown documents
+├── knowledge_base/
+│   ├── pdf/                      # the policy PDFs that get ingested
+│   └── source/                   # markdown sources the PDFs are rendered from (scripts/build_pdfs.py)
+├── sql/postgres_setup.sql        # schemas, pgvector, least-privilege ai_readonly role
 ├── src/assistant/
 │   ├── agent/                    # LangGraph graph, prompts, factory
 │   ├── sql/                      # semantic layer, guardrails, Text-to-SQL, warehouse
-│   ├── rag/                      # chunking, embeddings, vector/BM25 store, hybrid retriever
+│   ├── rag/                      # PDF/markdown chunking, embeddings, pgvector + FTS / DuckDB stores, hybrid retriever
 │   ├── llm/                      # Anthropic / OpenAI / Bedrock / Ollama / mock
 │   ├── guardrails/               # PII masking, prompt-injection detection
 │   ├── observability/            # tracing spans
 │   ├── api/                      # FastAPI service
-│   └── cli.py, bootstrap.py, ingest.py
+│   └── cli.py, bootstrap.py, load_raw.py, ingest.py
 ├── ui/streamlit_app.py
 ├── evals/                        # dataset + harness with CI gates
-├── tests/                        # guardrails, RAG, self-correction, agent, API
+├── tests/                        # guardrails, PDF chunking, self-correction, agent, API, Postgres integration
 ├── Dockerfile, docker-compose.yml, Makefile
-└── .github/workflows/ci.yml
+└── .github/workflows/            # ci.yml · deploy-data.yml (Neon) · eval-llm.yml
 ```
 
 ## Design decisions
@@ -184,15 +203,16 @@ Run `LLM_PROVIDER=anthropic make eval` (or any provider) to benchmark a real mod
 - **Semantic layer over raw schema dumps.** The model sees curated descriptions, sample values and metric definitions. PII columns are hidden from the prompt *and* blocked by the guardrail. This is the same idea as dbt Semantic Layer / Snowflake Cortex Analyst semantic models.
 - **Result-based SQL evaluation.** Two different queries can both be correct, so SQL is scored by comparing result sets, not SQL strings.
 - **Hybrid retrieval.** Policy text is full of exact tokens ("P1", "30 days", "Premium") where BM25 is strong, plus paraphrases where vectors are strong. RRF combines the two without score calibration.
-- **Defence in depth for SQL.** The AST guardrail, a read-only connection, disabled external access and a row cap each block a different failure mode.
-- **One embedded engine.** DuckDB serves as both the warehouse and the vector store, so the project runs anywhere. The store interface is small enough to swap for Snowflake/Postgres + pgvector/OpenSearch.
+- **Defence in depth for SQL.** The AST guardrail, the `ai_readonly` role, read-only transactions and a statement timeout each block a different failure mode. A prompt-injected query still can't write, read `raw`, or run forever.
+- **One database for both halves.** Postgres holds the marts *and* the vectors, so a hybrid answer needs only one connection and one set of permissions; full-text search provides the keyword half of hybrid retrieval inside the database.
+- **Two backends, one codebase.** The cross-database dbt models and a small store interface let the whole system run on embedded DuckDB, so CI and contributors need no cloud services. The numbers match Postgres exactly.
 
 ## Roadmap
 
 - Conversation memory and follow-up question rewriting
 - Cross-encoder reranker and query expansion (HyDE)
 - Export traces to OpenTelemetry / Langfuse; LLM response caching
-- Snowflake adapter (dbt-snowflake + Cortex embeddings)
+- Snowflake adapter (dbt-snowflake + Cortex embeddings / Cortex Search)
 - RAGAS-style faithfulness / answer-relevance metrics
 
 ## License

@@ -7,7 +7,7 @@ select
     p.sla_tier,
     s.start_date,
     s.end_date,
-    coalesce(s.end_date, date '{{ var("as_of_date") }}') as effective_end_date,
+    coalesce(s.end_date, cast('{{ var("as_of_date") }}' as date)) as effective_end_date,
     s.seats,
     s.status,
     s.mrr

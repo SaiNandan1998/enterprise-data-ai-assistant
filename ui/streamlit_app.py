@@ -8,7 +8,17 @@ import httpx
 import pandas as pd
 import streamlit as st
 
+# On Streamlit Community Cloud, values from the app's Secrets settings are exposed as env vars,
+# so the same Settings class works locally, in Docker and in the hosted demo.
+try:
+    for k, v in st.secrets.items():
+        if isinstance(v, str):
+            os.environ.setdefault(k, v)
+except Exception:  # no secrets file locally
+    pass
+
 API_URL = os.getenv("API_URL", "")
+MAX_QUESTIONS_PER_SESSION = int(os.getenv("MAX_QUESTIONS_PER_SESSION", "20"))  # protects the demo's LLM budget
 EXAMPLES = [
     "Which Enterprise accounts had SLA breaches in October 2026 and what service credits does the policy allow?",
     "What is our current ARR by segment?",
@@ -46,6 +56,12 @@ if "history" not in st.session_state:
     st.session_state.history = []
 
 q = st.chat_input("Ask about customers, revenue, support, or company policy…") or st.session_state.pop("pending", None)
+if q and len(st.session_state.history) >= MAX_QUESTIONS_PER_SESSION:
+    st.info(
+        f"This public demo is limited to {MAX_QUESTIONS_PER_SESSION} questions per session. "
+        "Clone the repo to run it without limits."
+    )
+    q = None
 if q:
     with st.spinner("Routing, querying and retrieving…"):
         st.session_state.history.append((q, ask(q)))
@@ -70,9 +86,10 @@ for question, r in reversed(st.session_state.history):
                 st.caption("No SQL for this question.")
         with tabs[1]:
             for s in r.get("sources", []):
+                page = f", p. {s['page']}" if s.get("page") else ""
                 st.markdown(
-                    f"**[{s['chunk_id']}]** {s['title']} › {s['section']} "
-                    f"(rrf {s['score']}, dense #{s['dense_rank']}, bm25 #{s['keyword_rank']})"
+                    f"**[{s['chunk_id']}]** {s['title']} › {s['section']}{page} · `{s.get('source') or ''}`  \n"
+                    f"rrf {s['score']} · vector rank #{s['dense_rank']} · keyword rank #{s['keyword_rank']}"
                 )
                 st.caption(s["text"][:400])
         with tabs[2]:

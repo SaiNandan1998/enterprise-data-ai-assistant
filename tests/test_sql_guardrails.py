@@ -63,3 +63,22 @@ def test_unknown_table_is_a_fixable_validation_error():
 def test_file_reading_functions_blocked():
     with pytest.raises(SQLGuardrailError):
         v("SELECT * FROM read_csv_auto('/etc/passwd')")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT pg_read_file('/etc/passwd')",
+        "SELECT pg_sleep(100)",
+        "SELECT set_config('default_transaction_read_only', 'off', false)",
+    ],
+)
+def test_postgres_dangerous_functions_blocked(sql):
+    with pytest.raises(SQLGuardrailError) as e:
+        validate_sql(sql, ALLOWED, PII, 100, dialect="postgres")
+    assert e.value.kind == "safety"
+
+
+def test_postgres_dialect_output():
+    out = validate_sql("SELECT segment FROM marts.dim_accounts", ALLOWED, PII, 50, dialect="postgres")
+    assert "LIMIT 50" in out.sql
