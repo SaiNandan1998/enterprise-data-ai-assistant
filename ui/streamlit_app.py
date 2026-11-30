@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import os
+import sys
+from pathlib import Path
 
-import httpx
-import pandas as pd
-import streamlit as st
+# Always import the assistant package from this repo's src/ (not a stale site-packages copy):
+# Streamlit Cloud pulls new commits but only reinstalls requirements when requirements.txt changes.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import httpx  # noqa: E402
+import pandas as pd  # noqa: E402
+import streamlit as st  # noqa: E402
 
 # On Streamlit Community Cloud, values from the app's Secrets settings are exposed as env vars,
 # so the same Settings class works locally, in Docker and in the hosted demo.
