@@ -129,3 +129,16 @@ metrics:
     definition: "marts.mart_account_health where risk_status = 'at_risk'"
   - name: last month
     definition: "relative to as_of_date 2026-10-31, last full month = 2026-10-01 to 2026-10-31"
+
+# Business vocabulary -> exact SQL meaning. Resolves ambiguous terms before the LLM guesses.
+glossary:
+  - term: "Enterprise / Mid-Market / SMB accounts or customers"
+    meaning: "customer size SEGMENT: filter segment = 'Enterprise' (or 'Mid-Market', 'SMB'). Do NOT use plan columns unless the question says 'plan'."
+  - term: "Enterprise plan / Growth plan / Starter plan"
+    meaning: "the subscription plan: current_plan (dim_accounts, mart_account_health) or plan_name (fct_support_tickets, fct_mrr_monthly)"
+  - term: "which accounts / which customers ..."
+    meaning: "one row per account (GROUP BY account_name), not one row per ticket or invoice, unless the question asks for details"
+  - term: "SLA breaches in <month>"
+    meaning: "tickets with is_sla_breached = true and created_date in that month"
+  - term: "churned"
+    meaning: "is_active = false; churn month = date_trunc('month', churn_date)"

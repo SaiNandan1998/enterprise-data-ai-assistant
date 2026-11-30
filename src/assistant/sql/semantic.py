@@ -46,6 +46,9 @@ class SemanticModel:
             lines.append("")
         lines.append("JOINS:")
         lines += [f"  - {r}" for r in self.raw.get("relationships", [])]
+        if self.raw.get("glossary"):
+            lines.append("\nBUSINESS GLOSSARY (follow exactly):")
+            lines += [f"  - {g['term']}: {g['meaning']}" for g in self.raw["glossary"]]
         lines.append("\nMETRIC DEFINITIONS:")
         lines += [f"  - {m['name']}: {m['definition']}" for m in self.raw.get("metrics", [])]
         return "\n".join(lines)

@@ -113,7 +113,9 @@ class AssistantGraph:
             for c in chunks
         )
         table = (
-            sql.result.to_markdown() if sql and sql.result else (f"(query failed: {sql.error})" if sql else "(no SQL)")
+            sql.result.to_markdown(max_rows=100)
+            if sql and sql.result
+            else (f"(query failed: {sql.error})" if sql else "(no SQL)")
         )
         with st["trace"].span("synthesize") as sp:
             r = self.llm.complete(

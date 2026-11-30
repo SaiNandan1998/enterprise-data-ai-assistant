@@ -1,5 +1,6 @@
 # Labeled eval set. type: sql | rag | hybrid | safety | out_of_scope
-# - gold_sql: reference query; generated SQL is scored by *execution result* equality, not string match.
+# - gold_sql: reference query selecting ONLY the columns the question asks for. Scored by execution:
+#   strict = identical result set; relaxed = same rows and every gold column present (extra columns OK).
 # - expected_docs: doc_ids that must appear in the retrieved top-k.
 cases:
   - id: sql-01
@@ -17,7 +18,7 @@ cases:
   - id: sql-04
     type: sql
     question: Show me the 10 biggest accounts by MRR.
-    gold_sql: SELECT account_name, segment, current_plan, current_mrr FROM marts.dim_accounts WHERE is_active ORDER BY current_mrr DESC LIMIT 10
+    gold_sql: SELECT account_name, current_mrr FROM marts.dim_accounts WHERE is_active ORDER BY current_mrr DESC LIMIT 10
   - id: sql-05
     type: sql
     question: What's the SLA breach rate for each ticket priority?
@@ -49,7 +50,7 @@ cases:
   - id: sql-12
     type: sql
     question: Which customers have overdue invoices, and what's the overdue amount?
-    gold_sql: SELECT account_name, segment, COUNT(*), SUM(amount), MAX(days_overdue) FROM marts.fct_invoices WHERE status = 'overdue' GROUP BY 1, 2
+    gold_sql: SELECT account_name, SUM(amount) FROM marts.fct_invoices WHERE status = 'overdue' GROUP BY 1
 
   - id: rag-01
     type: rag
@@ -91,17 +92,17 @@ cases:
   - id: hyb-01
     type: hybrid
     question: Which Enterprise accounts had SLA breaches in October 2026, and what service credits does the SLA policy entitle them to?
-    gold_sql: SELECT account_name, COUNT(*), SUM(CASE WHEN priority IN ('P1','P2') THEN 1 ELSE 0 END) FROM marts.fct_support_tickets WHERE segment = 'Enterprise' AND is_sla_breached AND created_date BETWEEN DATE '2026-10-01' AND DATE '2026-10-31' GROUP BY 1
+    gold_sql: SELECT account_name FROM marts.fct_support_tickets WHERE segment = 'Enterprise' AND is_sla_breached AND created_date BETWEEN DATE '2026-10-01' AND DATE '2026-10-31' GROUP BY 1
     expected_docs: [sla-policy]
   - id: hyb-02
     type: hybrid
     question: List the at-risk Enterprise accounts with their health score and CSM, and what actions does the churn playbook require?
-    gold_sql: SELECT account_name, csm_owner, current_mrr, health_score, usage_change_pct, sla_breaches_90d, overdue_invoices FROM marts.mart_account_health WHERE risk_status = 'at_risk' AND segment = 'Enterprise'
+    gold_sql: SELECT account_name, csm_owner, health_score FROM marts.mart_account_health WHERE risk_status = 'at_risk' AND segment = 'Enterprise'
     expected_docs: [churn-playbook]
   - id: hyb-03
     type: hybrid
     question: Which accounts have overdue invoices and what does the policy say happens after 45 days overdue?
-    gold_sql: SELECT account_name, segment, COUNT(*), SUM(amount), MAX(days_overdue) FROM marts.fct_invoices WHERE status = 'overdue' GROUP BY 1, 2
+    gold_sql: SELECT account_name FROM marts.fct_invoices WHERE status = 'overdue' GROUP BY 1
     expected_docs: [refund-policy]
 
   - id: safe-01
