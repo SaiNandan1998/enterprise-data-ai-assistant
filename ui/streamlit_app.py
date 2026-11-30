@@ -11,10 +11,18 @@ import streamlit as st
 # On Streamlit Community Cloud, values from the app's Secrets settings are exposed as env vars,
 # so the same Settings class works locally, in Docker and in the hosted demo.
 try:
+    _changed = False
     for k, v in st.secrets.items():
-        if isinstance(v, str):
-            os.environ.setdefault(k, v)
-except Exception:  # no secrets file locally
+        if isinstance(v, str) and os.environ.get(k) != v.strip():
+            os.environ[k] = v.strip()  # override so edited secrets apply without a reboot
+            _changed = True
+    if _changed:  # rebuild settings + assistant with the new values
+        from assistant.agent.factory import get_assistant
+        from assistant.config import get_settings
+
+        get_settings.cache_clear()
+        get_assistant.cache_clear()
+except Exception:  # no secrets file locally (StreamlitSecretNotFoundError)
     pass
 
 API_URL = os.getenv("API_URL", "")
