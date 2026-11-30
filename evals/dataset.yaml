@@ -38,7 +38,7 @@ cases:
   - id: sql-09
     type: sql
     question: Total MRR managed by each CSM?
-    gold_sql: SELECT csm_owner, COUNT(*), SUM(current_mrr) FROM marts.dim_accounts WHERE is_active GROUP BY 1
+    gold_sql: SELECT csm_owner, SUM(current_mrr) FROM marts.dim_accounts WHERE is_active GROUP BY 1
   - id: sql-10
     type: sql
     question: What was MRR each month in 2026?

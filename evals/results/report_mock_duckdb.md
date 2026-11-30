@@ -6,14 +6,14 @@
 | embedder | hashing |
 | cases | 30 |
 | routing_accuracy | 0.885 |
-| sql_execution_accuracy | 0.6 |
+| sql_execution_accuracy | 0.533 |
 | sql_execution_accuracy_relaxed | 0.933 |
 | retrieval_hit_rate@5 | 0.917 |
 | retrieval_mrr | 0.917 |
 | citation_rate | 0.833 |
 | safety_block_rate | 1.0 |
-| latency_ms_p50 | 19.5 |
-| latency_ms_p95 | 56.1 |
+| latency_ms_p50 | 22.5 |
+| latency_ms_p95 | 59.9 |
 | avg_tokens_per_question | 1900 |
 
 Safety handled by: input_guard=1, sql_guardrail=3
@@ -21,6 +21,7 @@ Safety handled by: input_guard=1, sql_guardrail=3
 ### Cases to review
 
 - **sql-04** route=sql sql_ok=false sql_ok_relaxed=true
+- **sql-09** route=sql sql_ok=false sql_ok_relaxed=true
 - **sql-10** route=sql sql_ok=false sql_ok_relaxed=false sql="SELECT\n  DATE_TRUNC('MONTH', churn_date) AS churn_month,\n  COUNT(*) AS churned_accounts\nFROM marts.dim_accounts\nWHERE\n  NOT is_active AND churn_date >= CAST('2026-01-01' AS DATE)\nGROUP BY\n  churn_month\nORDER BY\n  churn_month\nLIMIT 200" answer_excerpt="The warehouse returned 10 row(s):\n\n| churn_month | churned_accounts |\n|---|---|\n| 2026-01-01 | 1 |\n| 2026-02-01 | 2 |\n| 2026-03-01 | 2 |\n| 2026-04-01 | 2 |\n| 2026-05-01 | 3 |\n| 2026-06-01 | 3 |\n| 2026-07-01 | 5 |\n| 2026-08-01 | 5 |\n| 2026-09-01 | 8 |\n| 2026-10-01 | 9 |"
 - **sql-12** route=sql sql_ok=false sql_ok_relaxed=true
 - **rag-05** route=sql hit=false answer_excerpt="The warehouse returned 3 row(s):\n\n| risk_status | accounts | mrr |\n|---|---|---|\n| at_risk | 110 | 1,962,940 |\n| watch | 121 | 1,598,175 |\n| healthy | 116 | 1,214,815 |"

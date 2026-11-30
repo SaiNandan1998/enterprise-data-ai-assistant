@@ -80,7 +80,12 @@ class AssistantGraph:
         }
 
     def sql_agent(self, st: State) -> State:
-        outcome = self.t2s.run(st["sql_question"], st["trace"])
+        # The router's sub-question can paraphrase away business terms ("Enterprise accounts" ->
+        # "Enterprise plan"), so the SQL agent always sees the user's original wording as well.
+        q = st["sql_question"]
+        if q.strip() != st["question"].strip():
+            q = f"{q}\n(Original user question, use its exact business terms: {st['question']})"
+        outcome = self.t2s.run(q, st["trace"])
         warn = [f"SQL blocked by guardrail: {outcome.error}"] if outcome.blocked else []
         return {"sql": outcome, "warnings": warn}
 
