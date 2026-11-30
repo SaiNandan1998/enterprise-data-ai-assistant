@@ -3,7 +3,7 @@
 [![CI](https://github.com/SaiNandan1998/enterprise-data-ai-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/SaiNandan1998/enterprise-data-ai-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Postgres](https://img.shields.io/badge/Postgres-pgvector%20on%20Neon-336791) ![dbt](https://img.shields.io/badge/dbt-postgres%20%7C%20duckdb-orange) ![LangGraph](https://img.shields.io/badge/agent-LangGraph-purple) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**▶ Live demo:** DEMO_URL
+**▶ Live demo: [nandan-data-ai-assistant.streamlit.app](https://nandan-data-ai-assistant.streamlit.app)** (Claude Sonnet 5.5 on Neon Postgres + pgvector; 20 questions per session)
 
 An end-to-end, production-style AI assistant that answers business questions over **structured warehouse data** (via Text-to-SQL) and **unstructured policy PDFs** (via hybrid RAG), and **combines both** in a single grounded, cited answer.
 
@@ -15,6 +15,10 @@ An end-to-end, production-style AI assistant that answers business questions ove
 The domain is a fictional B2B SaaS company ("Lumora Analytics"): accounts, subscriptions/MRR, invoices, product usage, support tickets, and internal policies (SLA, refunds, pricing, churn playbook, security/PII, escalation runbook). **All data is synthetic** and generated deterministically.
 
 **It runs fully offline with no API keys.** A deterministic mock LLM and a hashing embedder drive the tests and CI. Switch to Claude, GPT, Bedrock or a local Ollama model with one environment variable.
+
+| Hybrid: warehouse numbers + policy rules | Guardrails: PII request refused with a policy citation |
+|---|---|
+| ![Hybrid SLA question](docs/images/demo_hybrid_sla.jpg) | ![PII refusal](docs/images/demo_pii_refusal.jpg) |
 
 ---
 
