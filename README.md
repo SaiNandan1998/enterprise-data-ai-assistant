@@ -44,6 +44,9 @@ flowchart LR
 
 Both use the same 50 customers, so a live SLA breach from the stream joins to the account name, segment and CSM in the marts, and the assistant answers with the matching credit policy.
 
+![Live question across both projects](docs/images/demo_live_platform.jpg)
+*One question, three sources: live SLA breaches streamed by the pipeline (`realtime.sla_breaches`), CSM ownership from the dbt marts, and the credit rules from the SLA policy PDF. The **Data trust** panel shows the stream's freshness and its 12/12 quality checks.*
+
 ---
 
 ## Architecture

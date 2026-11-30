@@ -219,6 +219,8 @@ glossary:
     meaning: "tickets with is_sla_breached = true and created_date in that month"
   - term: "right now / live / currently / today / real-time / latest"
     meaning: "use the realtime.* tables (streamed by the pipeline, minutes old); marts.* are the historical warehouse as of 2026-10-31. Join realtime tables to marts.dim_accounts on account_id for account_name, segment, csm_owner"
+  - term: "credits owed for live SLA breaches"
+    meaning: "service credits depend on the plan's SLA tier (realtime.sla_breaches.plan_name: Enterprise=Premium, Growth=Priority, Starter=Standard) and priority (only P1/P2 earn credits), so select plan_name and P1/P2 breach counts"
   - term: "is the data fresh / can I trust the numbers / data quality"
     meaning: "ops.dq_results for the latest run (ORDER BY checked_at DESC) and max(last_event_ts) from realtime.account_usage_5min"
   - term: "churned"

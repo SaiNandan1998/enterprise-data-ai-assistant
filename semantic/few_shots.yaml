@@ -144,13 +144,17 @@ examples:
       GROUP BY month
       ORDER BY month
 
-  - question: Which accounts are breaching SLA right now and who is their CSM?
+  - question: Which accounts are breaching SLA right now, who is their CSM, and what credits apply?
     sql: |
-      SELECT a.account_name, a.segment, a.csm_owner, COUNT(*) AS live_breaches, MAX(b.minutes_over) AS worst_minutes_over
+      SELECT a.account_name, a.csm_owner, b.plan_name,
+             COUNT(*) AS live_breaches,
+             SUM(CASE WHEN b.priority = 'P1' THEN 1 ELSE 0 END) AS p1_breaches,
+             SUM(CASE WHEN b.priority = 'P2' THEN 1 ELSE 0 END) AS p2_breaches,
+             MAX(b.minutes_over) AS worst_minutes_over
       FROM realtime.sla_breaches b
       JOIN marts.dim_accounts a ON a.account_id = b.account_id
-      GROUP BY a.account_name, a.segment, a.csm_owner
-      ORDER BY live_breaches DESC, worst_minutes_over DESC
+      GROUP BY a.account_name, a.csm_owner, b.plan_name
+      ORDER BY p1_breaches DESC, p2_breaches DESC, live_breaches DESC
 
   - question: Which accounts have the most product usage in the live stream?
     sql: |
