@@ -21,15 +21,17 @@ class AnthropicClient(LLMClient):
         self.s = s
 
     def complete(self, system, user, *, max_tokens=None, temperature=None):
+        # Current Anthropic models/SDK (v2+) no longer take sampling parameters such as temperature,
+        # so only the arguments the API accepts are sent; determinism comes from the prompts instead.
         r = self.client.messages.create(
             model=self.model,
             system=system,
             messages=[{"role": "user", "content": user}],
             max_tokens=max_tokens or self.s.llm_max_tokens,
-            temperature=self.s.llm_temperature if temperature is None else temperature,
         )
-        text = "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
-        return LLMResponse(text, self.model, r.usage.input_tokens, r.usage.output_tokens)
+        text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
+        u = getattr(r, "usage", None)
+        return LLMResponse(text, self.model, getattr(u, "input_tokens", 0) or 0, getattr(u, "output_tokens", 0) or 0)
 
 
 class OpenAIClient(LLMClient):

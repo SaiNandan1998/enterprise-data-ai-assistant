@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-anthropic = ["anthropic>=0.40"]
+anthropic = ["anthropic>=2.0"]
 openai = ["openai>=1.40"]
 bedrock = ["boto3>=1.34"]
 local-embeddings = ["sentence-transformers>=3.0"]
