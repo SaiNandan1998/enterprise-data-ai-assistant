@@ -134,7 +134,15 @@ class AssistantGraph:
                 ),
             )
             sp.input_tokens, sp.output_tokens = r.input_tokens, r.output_tokens
-        return {"answer": r.text}
+        answer = r.text.strip()
+        if not answer:  # never show a blank answer: fall back to the evidence itself
+            parts = ["I couldn't write a summary this time, so here is the evidence I retrieved."]
+            if sql and sql.result:
+                parts.append(sql.result.to_markdown(max_rows=25))
+            if chunks:
+                parts.append("Relevant policy: " + ", ".join(f"[{c.citation}]" for c in chunks[:3]))
+            answer = "\n\n".join(parts)
+        return {"answer": answer}
 
     def review(self, st: State) -> State:
         answer = st.get("answer", "")

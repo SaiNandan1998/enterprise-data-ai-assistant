@@ -52,3 +52,22 @@ def test_safety_violation_is_not_retried():
 def test_few_shot_retrieval_is_relevant():
     fs = FewShotRetriever(get_settings().few_shots_path)
     assert "breach" in fs.top("SLA breach rate by priority", 1)[0]["question"].lower()
+
+
+def test_anthropic_client_retries_when_budget_exhausted_before_text():
+    from unittest.mock import MagicMock
+
+    from assistant.config import Settings
+    from assistant.llm.providers import AnthropicClient
+
+    c = AnthropicClient.__new__(AnthropicClient)
+    c.model, c.s = "m", Settings()
+    empty = MagicMock(content=[MagicMock(type="thinking", text="")], stop_reason="max_tokens")
+    empty.usage.input_tokens, empty.usage.output_tokens = 10, 4096
+    ok = MagicMock(content=[MagicMock(type="text", text="answer")], stop_reason="end_turn")
+    ok.usage.input_tokens, ok.usage.output_tokens = 10, 900
+    c.client = MagicMock()
+    c.client.messages.create.side_effect = [empty, ok]
+    r = c.complete("sys", "q")
+    assert r.text == "answer" and r.output_tokens == 4996
+    assert c.client.messages.create.call_args_list[1].kwargs["max_tokens"] == 8192

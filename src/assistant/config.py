@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     llm_provider: Literal["mock", "anthropic", "openai", "bedrock", "ollama"] = "mock"
     llm_model: str = ""  # empty -> provider default
     llm_temperature: float = 0.0
-    llm_max_tokens: int = 1200
+    llm_max_tokens: int = 4096  # headroom: newer models may reason before writing the visible answer
     anthropic_api_key: str = ""
     openai_api_key: str = ""
     aws_region: str = "us-east-1"

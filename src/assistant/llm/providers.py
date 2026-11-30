@@ -23,15 +23,23 @@ class AnthropicClient(LLMClient):
     def complete(self, system, user, *, max_tokens=None, temperature=None):
         # Current Anthropic models/SDK (v2+) no longer take sampling parameters such as temperature,
         # so only the arguments the API accepts are sent; determinism comes from the prompts instead.
-        r = self.client.messages.create(
-            model=self.model,
-            system=system,
-            messages=[{"role": "user", "content": user}],
-            max_tokens=max_tokens or self.s.llm_max_tokens,
-        )
-        text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
-        u = getattr(r, "usage", None)
-        return LLMResponse(text, self.model, getattr(u, "input_tokens", 0) or 0, getattr(u, "output_tokens", 0) or 0)
+        budget = max_tokens or self.s.llm_max_tokens
+        tokens_in = tokens_out = 0
+        for _ in range(2):  # if the budget ran out before any visible text, retry once with double
+            r = self.client.messages.create(
+                model=self.model,
+                system=system,
+                messages=[{"role": "user", "content": user}],
+                max_tokens=budget,
+            )
+            text = "".join(getattr(b, "text", "") for b in r.content if getattr(b, "type", "") == "text")
+            u = getattr(r, "usage", None)
+            tokens_in += getattr(u, "input_tokens", 0) or 0
+            tokens_out += getattr(u, "output_tokens", 0) or 0
+            if text.strip() or getattr(r, "stop_reason", "") != "max_tokens":
+                break
+            budget *= 2
+        return LLMResponse(text, self.model, tokens_in, tokens_out)
 
 
 class OpenAIClient(LLMClient):
