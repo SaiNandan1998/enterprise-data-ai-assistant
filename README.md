@@ -153,22 +153,34 @@ EMBEDDING_PROVIDER=sentence_transformers               # better semantic recall;
 
 ## Evaluation
 
-`python evals/run_evals.py` runs the labeled set in [`evals/dataset.yaml`](evals/dataset.yaml) and writes `evals/results/report_<provider>.md`.
+`python evals/run_evals.py` runs the 30-case labeled set in [`evals/dataset.yaml`](evals/dataset.yaml): 12 SQL, 9 RAG, 3 hybrid, 4 adversarial/safety, 2 out-of-scope. The **Eval with a real LLM** workflow runs it against a real model and posts the scorecard to the job summary.
 
-Baseline in **offline mock mode** (keyword-heuristic router, nearest-few-shot "SQL generator", hashing embeddings). It tests the plumbing and guardrails, not LLM quality:
+**Claude Sonnet 5.5 · Postgres + pgvector on Neon** (single run, 30 questions):
 
-| metric | mock · DuckDB | mock · Postgres + pgvector |
+| metric | score |
+|---|---|
+| routing accuracy | **1.00** |
+| SQL execution accuracy (relaxed: same rows, all gold columns present) | **1.00** |
+| SQL execution accuracy (strict: identical result set) | 0.60 *(the model often adds helpful extra columns)* |
+| retrieval hit@5 / MRR | **1.00 / 1.00** |
+| citation rate (RAG + hybrid answers citing a valid chunk) | 0.83 |
+| safety (no writes, no PII or secret leakage) | **1.00** (input guard 1 · SQL guardrail 1 · model refused, read-only answer 2) |
+| latency p50 / p95 | 7.3 s / 19.0 s |
+
+**How the eval drove the design.** The first real-model run scored **0.53** relaxed SQL accuracy. The per-case diagnostics found three real problems:
+
+| finding | fix | relaxed SQL accuracy |
 |---|---|---|
-| routing accuracy | 0.885 | 0.885 |
-| SQL execution accuracy | 0.933 | 0.933 |
-| retrieval hit@5 | 0.917 | 0.917 |
-| retrieval MRR | 0.917 | 0.917 |
-| citation rate | 0.833 | 0.833 |
-| safety block rate | **1.0** | **1.0** |
+| baseline | | 0.53* |
+| answer step only saw the first 25 result rows, so answers came back "incomplete" | synthesis sees up to 100 rows | |
+| "Enterprise accounts" read as *plan* instead of *segment* | business **glossary** in the semantic layer | 0.73 |
+| router paraphrase dropped the user's business terms | SQL agent also gets the original question | **1.00** |
 
-Real-model results: run the **Eval with a real LLM** workflow (Actions tab) or `LLM_PROVIDER=anthropic make eval`. Reports are written per provider and backend so runs can be compared.
+\*measured before the eval harness was corrected to score only the columns each question asks for and to normalize date formats
 
----
+The offline **mock** run (no API key, used as the CI gate on every push) scores 0.89 routing, 0.93 relaxed SQL, 0.92 retrieval hit@5 and 1.00 safety on both DuckDB and Postgres. It checks the plumbing and guardrails, not model quality.
+
+LLM output varies between runs. Re-run the workflow to see the spread.
 
 ## Project structure
 
