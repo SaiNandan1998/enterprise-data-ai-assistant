@@ -1,6 +1,6 @@
 # Enterprise Data & AI Assistant — Hybrid RAG + Text-to-SQL
 
-[![CI](https://github.com/GITHUB_USER/enterprise-data-ai-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/GITHUB_USER/enterprise-data-ai-assistant/actions/workflows/ci.yml)
+[![CI](https://github.com/SaiNandan1998/enterprise-data-ai-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/SaiNandan1998/enterprise-data-ai-assistant/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue) ![Postgres](https://img.shields.io/badge/Postgres-pgvector%20on%20Neon-336791) ![dbt](https://img.shields.io/badge/dbt-postgres%20%7C%20duckdb-orange) ![LangGraph](https://img.shields.io/badge/agent-LangGraph-purple) ![License](https://img.shields.io/badge/license-MIT-green)
 
 **▶ Live demo:** DEMO_URL
@@ -78,7 +78,7 @@ Orchestrated as a **LangGraph `StateGraph`**: SQL and RAG branches fan out **in 
 **Zero setup (embedded DuckDB, offline mock LLM):**
 
 ```bash
-git clone https://github.com/GITHUB_USER/enterprise-data-ai-assistant.git
+git clone https://github.com/SaiNandan1998/enterprise-data-ai-assistant.git
 cd enterprise-data-ai-assistant
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[all]"
