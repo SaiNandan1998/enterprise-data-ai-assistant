@@ -3,13 +3,32 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT = Path(__file__).resolve().parents[2]
+
+def _find_root() -> Path:
+    """Project root = the folder holding semantic/semantic_model.yaml.
+
+    Works for an editable install (src layout), a regular `pip install .` into site-packages
+    (e.g. Streamlit Cloud, Docker), or an explicit ASSISTANT_ROOT override."""
+    candidates = []
+    if os.getenv("ASSISTANT_ROOT"):
+        candidates.append(Path(os.environ["ASSISTANT_ROOT"]))
+    candidates.append(Path(__file__).resolve().parents[2])
+    cwd = Path.cwd().resolve()
+    candidates += [cwd, *cwd.parents]
+    for c in candidates:
+        if (c / "semantic" / "semantic_model.yaml").exists():
+            return c
+    return Path(__file__).resolve().parents[2]
+
+
+ROOT = _find_root()
 
 
 class Settings(BaseSettings):
