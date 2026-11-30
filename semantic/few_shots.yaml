@@ -143,3 +143,28 @@ examples:
       WHERE priority = 'P1' AND created_date >= DATE '2026-01-01'
       GROUP BY month
       ORDER BY month
+
+  - question: Which accounts are breaching SLA right now and who is their CSM?
+    sql: |
+      SELECT a.account_name, a.segment, a.csm_owner, COUNT(*) AS live_breaches, MAX(b.minutes_over) AS worst_minutes_over
+      FROM realtime.sla_breaches b
+      JOIN marts.dim_accounts a ON a.account_id = b.account_id
+      GROUP BY a.account_name, a.segment, a.csm_owner
+      ORDER BY live_breaches DESC, worst_minutes_over DESC
+
+  - question: Which accounts have the most product usage in the live stream?
+    sql: |
+      SELECT a.account_name, a.segment, SUM(u.events) AS events, MAX(u.active_users) AS peak_active_users,
+             MAX(u.last_event_ts) AS last_seen
+      FROM realtime.account_usage_5min u
+      JOIN marts.dim_accounts a ON a.account_id = u.account_id
+      GROUP BY a.account_name, a.segment
+      ORDER BY events DESC
+      LIMIT 10
+
+  - question: Is the live data fresh and did the latest data quality checks pass?
+    sql: |
+      SELECT (SELECT MAX(last_event_ts) FROM realtime.account_usage_5min) AS newest_event,
+             COUNT(*) FILTER (WHERE passed) AS checks_passed, COUNT(*) AS checks_total, MAX(checked_at) AS checked_at
+      FROM ops.dq_results
+      WHERE run_id = (SELECT run_id FROM ops.dq_results ORDER BY checked_at DESC LIMIT 1)

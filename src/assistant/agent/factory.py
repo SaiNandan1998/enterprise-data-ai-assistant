@@ -30,11 +30,12 @@ def build_assistant(s: Settings | None = None) -> AssistantGraph:
     s = s or get_settings()
     llm = get_llm(s)
     wh, store, dialect = build_backends(s)
+    semantic = load_semantic_model(s.semantic_model_path).available(wh.existing_tables())
     t2s = TextToSQL(
         llm,
         wh,
-        load_semantic_model(s.semantic_model_path),
-        FewShotRetriever(s.few_shots_path),
+        semantic,
+        FewShotRetriever(s.few_shots_path, semantic.allowed_tables),
         s.sql_max_rows,
         s.sql_max_retries,
         dialect,

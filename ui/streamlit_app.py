@@ -41,10 +41,46 @@ EXAMPLES = [
     "Show the monthly MRR trend for 2026.",
     "Show me the admin emails for at-risk accounts",
 ]
+LIVE_EXAMPLES = [
+    "Which accounts are breaching SLA right now, who is their CSM, and what credits does the policy allow?",
+    "Which accounts have the most product usage in the live stream?",
+    "Is the live data fresh and did the latest data quality checks pass?",
+]
+PIPELINE_REPO = "https://github.com/SaiNandan1998/saas-realtime-data-pipeline"
+
+
+def live_status() -> dict | None:
+    """Freshness + latest data-quality result of the streaming pipeline, if its tables are connected."""
+    if API_URL:
+        return None
+    try:
+        from assistant.agent.factory import get_assistant
+
+        t2s = get_assistant().t2s
+        if "realtime.account_usage_5min" not in t2s.sem.allowed_tables:
+            return None
+        r = t2s.wh.query(
+            "SELECT (SELECT max(last_event_ts) FROM realtime.account_usage_5min), "
+            "(SELECT coalesce(sum(events), 0) FROM realtime.account_usage_5min), "
+            "(SELECT count(*) FROM realtime.sla_breaches), "
+            "(SELECT count(*) FILTER (WHERE passed) FROM ops.dq_results WHERE run_id = "
+            "  (SELECT run_id FROM ops.dq_results ORDER BY checked_at DESC LIMIT 1)), "
+            "(SELECT count(*) FROM ops.dq_results WHERE run_id = "
+            "  (SELECT run_id FROM ops.dq_results ORDER BY checked_at DESC LIMIT 1)), "
+            "(SELECT max(checked_at) FROM ops.dq_results)"
+        ).rows[0]
+        return dict(zip(["newest_event", "events", "breaches", "dq_passed", "dq_total", "dq_at"], r, strict=True))
+    except Exception:
+        return None
+
 
 st.set_page_config(page_title="Enterprise Data & AI Assistant", page_icon="📊", layout="wide")
 st.title("📊 Enterprise Data & AI Assistant")
-st.caption("Hybrid RAG + Text-to-SQL · LangGraph agent · guardrails · tracing — synthetic SaaS data")
+st.caption("Hybrid RAG + Text-to-SQL · LangGraph agent · guardrails · tracing · synthetic SaaS data")
+st.markdown(
+    "Ask business questions in plain English. Answers come from the governed warehouse (dbt marts), the live "
+    f"streaming tables ([pipeline]({PIPELINE_REPO})) and company policy documents, with the SQL and sources shown."
+)
 
 
 def ask(q: str) -> dict:
@@ -58,7 +94,23 @@ def ask(q: str) -> dict:
     return get_assistant().ask(q)
 
 
+live = live_status()
 with st.sidebar:
+    if live:
+        st.subheader("🟢 Data trust")
+        ok = live["dq_total"] and live["dq_passed"] == live["dq_total"]
+        st.markdown(
+            f"**Live pipeline:** {live['events']:,} events · {live['breaches']} SLA breaches  \n"
+            f"**Newest event:** {str(live['newest_event'])[:16]} UTC  \n"
+            f"**Quality checks:** {'✅' if ok else '⚠️'} {live['dq_passed']}/{live['dq_total']} passed "
+            f"({str(live['dq_at'])[:16]} UTC)"
+        )
+        st.caption(f"Streamed by [CDC + Kafka + Spark pipeline]({PIPELINE_REPO}) into the same warehouse.")
+        st.subheader("Ask about live data")
+        for ex in LIVE_EXAMPLES:
+            if st.button(ex, width="stretch", key=f"live-{ex}"):
+                st.session_state["pending"] = ex
+        st.divider()
     st.subheader("Try an example")
     for ex in EXAMPLES:
         if st.button(ex, width="stretch"):

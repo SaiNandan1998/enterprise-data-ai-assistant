@@ -13,6 +13,19 @@ import yaml
 class SemanticModel:
     raw: dict
 
+    def available(self, existing: set[str]) -> SemanticModel:
+        """Drop `optional` tables (e.g. the streaming pipeline's realtime.*) that are not in the database,
+        so the model is never offered a table it cannot query."""
+        raw = dict(self.raw)
+        raw["tables"] = [t for t in self.tables if not t.get("optional") or t["name"].lower() in existing]
+        names = {t["name"].lower() for t in raw["tables"]}
+        raw["relationships"] = [
+            r
+            for r in self.raw.get("relationships", [])
+            if all(".".join(side.strip().split(".")[:2]).lower() in names for side in r.split("="))
+        ]
+        return SemanticModel(raw)
+
     @property
     def tables(self) -> list[dict]:
         return self.raw["tables"]

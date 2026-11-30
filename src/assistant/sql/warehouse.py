@@ -47,6 +47,12 @@ class QueryResult:
         return [{c: j(v) for c, v in zip(self.columns, r, strict=True)} for r in self.rows]
 
 
+EXISTING_TABLES_SQL = (
+    "SELECT lower(table_schema || '.' || table_name) FROM information_schema.tables "
+    "WHERE table_schema NOT IN ('information_schema', 'pg_catalog')"
+)
+
+
 class Warehouse:
     """Read-only DuckDB access. The connection itself refuses writes (defence in depth)."""
 
@@ -54,6 +60,9 @@ class Warehouse:
         if not Path(path).exists():
             raise FileNotFoundError(f"Warehouse not found at {path}. Run `make bootstrap` first.")
         self.path = path
+
+    def existing_tables(self) -> set[str]:
+        return {r[0] for r in self.query(EXISTING_TABLES_SQL).rows}
 
     def query(self, sql: str) -> QueryResult:
         with duckdb.connect(str(self.path), read_only=True) as con:
@@ -72,6 +81,9 @@ class PostgresWarehouse:
         if not database_url:
             raise FileNotFoundError("DATABASE_URL_READONLY is not set for the postgres backend.")
         self.url, self.timeout = database_url, statement_timeout_ms
+
+    def existing_tables(self) -> set[str]:
+        return {r[0] for r in self.query(EXISTING_TABLES_SQL).rows}
 
     def query(self, sql: str) -> QueryResult:
         import psycopg

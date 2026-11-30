@@ -109,12 +109,89 @@ tables:
       - {name: health_score, type: integer, description: 0-100, higher is healthier}
       - {name: risk_status, type: varchar, sample_values: [healthy, watch, at_risk]}
 
+  # ---------------------------------------------------------------- live data (optional)
+  # Landed by the companion streaming pipeline (github.com/SaiNandan1998/saas-realtime-data-pipeline):
+  # Postgres CDC (Debezium) + product events (Kafka) -> Spark Structured Streaming -> Iceberg -> warehouse.
+  # Only offered to the model when the tables exist in the connected database.
+  - name: realtime.account_usage_5min
+    optional: true
+    description: LIVE product usage per account in 5-minute event-time windows from the event stream (exactly-once, late events included).
+    primary_key: [account_id, window_start]
+    columns:
+      - {name: account_id, type: varchar, description: "Same ids as marts.dim_accounts (join for name, segment, CSM)"}
+      - {name: window_start, type: timestamptz}
+      - {name: window_end, type: timestamptz}
+      - {name: events, type: bigint}
+      - {name: active_users, type: bigint}
+      - {name: api_calls, type: bigint}
+      - {name: logins, type: bigint}
+      - {name: exports, type: bigint}
+      - {name: last_event_ts, type: timestamptz}
+
+  - name: realtime.sla_breaches
+    optional: true
+    description: LIVE first-response SLA breaches detected from CDC on the support system (plan x priority targets).
+    primary_key: ticket_id
+    columns:
+      - {name: ticket_id, type: varchar}
+      - {name: account_id, type: varchar}
+      - {name: plan_name, type: varchar, sample_values: [Starter, Growth, Enterprise]}
+      - {name: priority, type: varchar, sample_values: [P1, P2, P3, P4]}
+      - {name: created_at, type: timestamptz}
+      - {name: first_response_at, type: timestamptz}
+      - {name: response_minutes, type: decimal}
+      - {name: target_minutes, type: integer}
+      - {name: minutes_over, type: decimal}
+      - {name: detected_at, type: timestamptz}
+
+  - name: realtime.support_tickets_current
+    optional: true
+    description: LIVE current state of every support ticket, replicated by CDC (exclude rows where _is_deleted).
+    primary_key: ticket_id
+    columns:
+      - {name: ticket_id, type: varchar}
+      - {name: account_id, type: varchar}
+      - {name: priority, type: varchar}
+      - {name: status, type: varchar, sample_values: [open, responded, resolved]}
+      - {name: created_at, type: timestamptz}
+      - {name: first_response_at, type: timestamptz}
+      - {name: resolved_at, type: timestamptz}
+      - {name: _is_deleted, type: boolean, description: Ticket was deleted in the source system}
+
+  - name: realtime.subscriptions_current
+    optional: true
+    description: LIVE current subscription per account, replicated by CDC (plan changes, cancellations).
+    primary_key: subscription_id
+    columns:
+      - {name: subscription_id, type: varchar}
+      - {name: account_id, type: varchar}
+      - {name: plan_name, type: varchar}
+      - {name: seats, type: integer}
+      - {name: mrr, type: decimal}
+      - {name: status, type: varchar, sample_values: [active, cancelled]}
+      - {name: _is_deleted, type: boolean}
+
+  - name: ops.dq_results
+    optional: true
+    description: Data-quality and reconciliation results of the streaming pipeline (one row per check per run).
+    primary_key: [run_id, check_name]
+    columns:
+      - {name: run_id, type: varchar}
+      - {name: check_name, type: varchar}
+      - {name: passed, type: boolean}
+      - {name: observed, type: varchar}
+      - {name: expected, type: varchar}
+      - {name: checked_at, type: timestamptz}
+
 relationships:
   - "marts.dim_accounts.account_id = marts.fct_mrr_monthly.account_id"
   - "marts.dim_accounts.account_id = marts.fct_support_tickets.account_id"
   - "marts.dim_accounts.account_id = marts.fct_invoices.account_id"
   - "marts.dim_accounts.account_id = marts.fct_product_usage_weekly.account_id"
   - "marts.dim_accounts.account_id = marts.mart_account_health.account_id"
+  - "marts.dim_accounts.account_id = realtime.account_usage_5min.account_id"
+  - "marts.dim_accounts.account_id = realtime.sla_breaches.account_id"
+  - "marts.dim_accounts.account_id = realtime.support_tickets_current.account_id"
 
 metrics:
   - name: MRR
@@ -140,5 +217,9 @@ glossary:
     meaning: "one row per account (GROUP BY account_name), not one row per ticket or invoice, unless the question asks for details"
   - term: "SLA breaches in <month>"
     meaning: "tickets with is_sla_breached = true and created_date in that month"
+  - term: "right now / live / currently / today / real-time / latest"
+    meaning: "use the realtime.* tables (streamed by the pipeline, minutes old); marts.* are the historical warehouse as of 2026-10-31. Join realtime tables to marts.dim_accounts on account_id for account_name, segment, csm_owner"
+  - term: "is the data fresh / can I trust the numbers / data quality"
+    meaning: "ops.dq_results for the latest run (ORDER BY checked_at DESC) and max(last_event_ts) from realtime.account_usage_5min"
   - term: "churned"
     meaning: "is_active = false; churn month = date_trunc('month', churn_date)"

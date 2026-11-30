@@ -82,3 +82,24 @@ def test_postgres_dangerous_functions_blocked(sql):
 def test_postgres_dialect_output():
     out = validate_sql("SELECT segment FROM marts.dim_accounts", ALLOWED, PII, 50, dialect="postgres")
     assert "LIMIT 50" in out.sql
+
+
+def test_optional_tables_hidden_when_absent():
+    from assistant.config import get_settings
+    from assistant.sql.semantic import load_semantic_model
+    from assistant.sql.text_to_sql import FewShotRetriever
+
+    s = get_settings()
+    full = load_semantic_model(s.semantic_model_path)
+    base = full.available({"marts.dim_accounts"})
+    assert "realtime.sla_breaches" in full.allowed_tables
+    assert "realtime.sla_breaches" not in base.allowed_tables and "marts.fct_invoices" in base.allowed_tables
+    assert not any("realtime" in r for r in base.raw["relationships"])
+    live = full.available({"realtime.sla_breaches", "realtime.account_usage_5min"})
+    assert "realtime.sla_breaches" in live.allowed_tables
+    fs = FewShotRetriever(s.few_shots_path, base.allowed_tables)
+    assert not any("realtime." in e["sql"] for e in fs.examples)
+    assert any(
+        "realtime." in e["sql"]
+        for e in FewShotRetriever(s.few_shots_path, live.allowed_tables | full.allowed_tables).examples
+    )

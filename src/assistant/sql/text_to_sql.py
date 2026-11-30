@@ -35,9 +35,28 @@ class SQLOutcome:
     attempts: list[dict] = field(default_factory=list)
 
 
+def _tables_in(sql: str) -> set[str]:
+    import sqlglot
+    from sqlglot import exp
+
+    try:
+        tree = sqlglot.parse_one(sql, read="postgres")
+    except sqlglot.errors.ParseError:
+        return set()
+    ctes = {c.alias_or_name.lower() for c in tree.find_all(exp.CTE)}
+    return {
+        ".".join(p for p in (t.db, t.name) if p).lower()
+        for t in tree.find_all(exp.Table)
+        if t.name and t.name.lower() not in ctes
+    }
+
+
 class FewShotRetriever:
-    def __init__(self, path: Path):
-        self.examples = yaml.safe_load(Path(path).read_text())["examples"]
+    def __init__(self, path: Path, allowed_tables: set[str] | None = None):
+        examples = yaml.safe_load(Path(path).read_text())["examples"]
+        if allowed_tables is not None:  # never show the model an example over a table it can't query
+            examples = [e for e in examples if _tables_in(e["sql"]) <= allowed_tables]
+        self.examples = examples
         self.bm25 = BM25Okapi([tokenize(e["question"]) for e in self.examples])
 
     def top(self, question: str, k: int = 4) -> list[dict]:
