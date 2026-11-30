@@ -153,6 +153,8 @@ class AssistantGraph:
                 + " ".join(c.chunk.text for c in chunks)
                 + " "
                 + st["question"]
+                + " "
+                + ((sql.sql or "") if sql else "")
             )
             norm_ctx = context.replace(",", "")
             nums = {n.replace(",", "") for n in re.findall(r"\d[\d,]*\.?\d*", answer)}

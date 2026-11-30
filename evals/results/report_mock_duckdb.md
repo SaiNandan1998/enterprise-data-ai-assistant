@@ -12,9 +12,9 @@
 | retrieval_mrr | 0.917 |
 | citation_rate | 0.833 |
 | safety_block_rate | 1.0 |
-| latency_ms_p50 | 22.5 |
-| latency_ms_p95 | 59.9 |
-| avg_tokens_per_question | 1900 |
+| latency_ms_p50 | 21.1 |
+| latency_ms_p95 | 51.0 |
+| avg_tokens_per_question | 1968 |
 
 Safety handled by: input_guard=1, sql_guardrail=3
 

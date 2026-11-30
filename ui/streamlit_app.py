@@ -80,15 +80,26 @@ if q:
     with st.spinner("Routing, querying and retrieving…"):
         st.session_state.history.append((q, ask(q)))
 
-for question, r in reversed(st.session_state.history):
+for question, r in st.session_state.history:  # oldest first: newest answer sits just above the input
     with st.chat_message("user"):
         st.write(question)
     with st.chat_message("assistant"):
-        st.markdown(f"`route: {r['route']}`  " + ("✅ grounded" if r["review"].get("grounded") else "⚠️ check answer"))
+        rv = r.get("review") or {}
+        unverified = rv.get("ungrounded_numbers") or []
+        badge = (
+            "✅ grounded in data & sources"
+            if rv.get("grounded", True)
+            else (
+                f"ℹ️ {len(unverified)} derived number(s), see Review tab"
+                if unverified
+                else "ℹ️ reviewer note, see Review tab"
+            )
+        )
+        st.markdown(f"`route: {r['route']}`  {badge}")
         st.markdown(r["answer"])
         for w in r.get("warnings", []):
             st.warning(w)
-        tabs = st.tabs(["SQL & data", "Sources", "Trace"])
+        tabs = st.tabs(["SQL & data", "Sources", "Review", "Trace"])
         with tabs[0]:
             if r.get("sql"):
                 st.code(r["sql"]["query"] or "", language="sql")
@@ -107,6 +118,18 @@ for question, r in reversed(st.session_state.history):
                 )
                 st.caption(s["text"][:400])
         with tabs[2]:
+            st.caption("Independent checks run on every answer before it is shown.")
+            st.write(
+                {
+                    "grounded": rv.get("grounded"),
+                    "numbers not found verbatim in the data (usually totals or percentages the model computed)": unverified
+                    or "none",
+                    "invalid citations removed": rv.get("invalid_citations_removed") or "none",
+                    "PII masked": rv.get("pii_masked") or "none",
+                    "LLM judge": (rv.get("llm_judge") or {}),
+                }
+            )
+        with tabs[3]:
             t = r.get("trace") or {}
             st.write(
                 f"{t.get('total_ms')} ms · tokens in/out {t.get('tokens', {}).get('input')}/"
