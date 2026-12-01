@@ -1,0 +1,84 @@
+version: 2
+
+# Contract on the raw extracts: keys, relationships and enums are checked where data enters, so a bad
+# extract fails the build here instead of fanning out or silently mis-classifying rows in the marts.
+models:
+  - name: stg_accounts
+    columns:
+      - name: account_id
+        tests: [unique, not_null]      # a duplicated account would fan out every fact that joins to it
+      - name: segment
+        tests:
+          - accepted_values:
+              arguments: {values: ["SMB", "Mid-Market", "Enterprise"]}
+      - name: region
+        tests: [not_null]
+
+  - name: stg_plans
+    columns:
+      - name: plan_id
+        tests: [unique, not_null]
+      - name: sla_tier
+        tests:
+          - accepted_values:
+              arguments: {values: ["Standard", "Priority", "Premium"]}
+
+  - name: stg_subscriptions
+    tests:
+      - no_overlapping_ranges:        # SCD2: one plan in force per account at any time
+          arguments:
+            partition_by: account_id
+            id_column: subscription_id
+            start_column: start_date
+            end_column: end_date
+      - expression_is_true:
+          arguments: {expression: "end_date is null or end_date >= start_date"}
+    columns:
+      - name: subscription_id
+        tests: [unique, not_null]
+      - name: account_id
+        tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('stg_accounts'), field: account_id}
+      - name: plan_id
+        tests:
+          - relationships:            # an unmapped plan would drop out of the inner join to plans
+              arguments: {to: ref('stg_plans'), field: plan_id}
+      - name: status
+        tests:
+          - accepted_values:
+              arguments: {values: ["active", "churned", "upgraded"]}
+
+  - name: stg_invoices
+    columns:
+      - name: invoice_id
+        tests: [unique, not_null]
+      - name: account_id
+        tests:
+          - relationships:
+              arguments: {to: ref('stg_accounts'), field: account_id}
+      - name: status
+        tests:
+          - accepted_values:
+              arguments: {values: ["paid", "open", "overdue"]}
+
+  - name: stg_support_tickets
+    columns:
+      - name: ticket_id
+        tests: [unique, not_null]
+      - name: account_id
+        tests:
+          - relationships:
+              arguments: {to: ref('stg_accounts'), field: account_id}
+      - name: priority
+        tests:
+          - accepted_values:          # an unmapped priority would get no SLA target
+              arguments: {values: ["P1", "P2", "P3", "P4"]}
+      - name: created_at
+        tests: [not_null]
+
+  - name: stg_product_usage
+    tests:
+      - dbt_utils_free_unique_combo:
+          arguments: {columns: [account_id, week_start, feature]}

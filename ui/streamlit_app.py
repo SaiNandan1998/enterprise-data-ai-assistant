@@ -83,19 +83,45 @@ st.markdown(
 )
 
 
-def ask(q: str) -> dict:
+def ask(q: str, history: list[dict], scope) -> dict:
     if API_URL:
         headers = {"x-api-key": os.getenv("API_KEY", "")} if os.getenv("API_KEY") else {}
-        r = httpx.post(f"{API_URL}/ask", json={"question": q}, headers=headers, timeout=120)
+        body = {"question": q, "history": history, "csm_owner": scope.csm_owner if scope else None}
+        r = httpx.post(f"{API_URL}/ask", json=body, headers=headers, timeout=120)
         r.raise_for_status()
         return r.json()
     from assistant.agent.factory import get_assistant
 
-    return get_assistant().ask(q)
+    return get_assistant().ask(q, history, scope)
 
+
+@st.cache_data(ttl=600, show_spinner=False)
+def scope_options() -> list[tuple[str, str | None]]:
+    try:
+        from assistant.agent.factory import get_assistant
+        from assistant.sql.scope import list_scopes
+
+        return [(sc.label, sc.csm_owner) for sc in list_scopes(get_assistant().t2s.wh)]
+    except Exception:
+        return [("Data team (all accounts)", None)]
+
+
+from assistant.sql.scope import AccessScope  # noqa: E402
 
 live = live_status()
 with st.sidebar:
+    st.subheader("👤 Viewing as")
+    opts = scope_options()
+    label = st.selectbox("Access scope", [o[0] for o in opts], label_visibility="collapsed")
+    scope = AccessScope(label, dict(opts)[label])
+    if st.session_state.get("scope_label") not in (None, label):
+        st.session_state.history = []  # a new identity never inherits another one's conversation
+    st.session_state["scope_label"] = label
+    st.caption(
+        "Row-level security: a CSM only sees their own accounts, in chat and on the dashboard. "
+        "In production this comes from SSO, not a dropdown."
+    )
+    st.divider()
     if live:
         st.subheader("🟢 Data trust")
         ok = live["dq_total"] and live["dq_passed"] == live["dq_total"]
@@ -130,76 +156,92 @@ if q and len(st.session_state.history) >= MAX_QUESTIONS_PER_SESSION:
     q = None
 if q:
     with st.spinner("Routing, querying and retrieving…"):
-        st.session_state.history.append((q, ask(q)))
+        prior = [{"question": h[0], "answer": h[1].get("answer")} for h in st.session_state.history[-3:]]
+        st.session_state.history.append((q, ask(q, prior, scope)))
 
-for question, r in st.session_state.history:  # oldest first: newest answer sits just above the input
-    with st.chat_message("user"):
-        st.write(question)
-    with st.chat_message("assistant"):
-        rv = r.get("review") or {}
-        unverified = rv.get("ungrounded_numbers") or []
-        badge = (
-            "✅ grounded in data & sources"
-            if rv.get("grounded", True)
-            else (
-                f"ℹ️ {len(unverified)} derived number(s), see Review tab"
-                if unverified
-                else "ℹ️ reviewer note, see Review tab"
-            )
-        )
-        st.markdown(f"`route: {r['route']}`  {badge}")
-        st.markdown(r["answer"])
-        for w in r.get("warnings", []):
-            st.warning(w)
-        tabs = st.tabs(["SQL & data", "Sources", "Review", "Trace"])
-        with tabs[0]:
-            if r.get("sql"):
-                st.code(r["sql"]["query"] or "", language="sql")
-                if r["sql"]["rows"]:
-                    st.dataframe(pd.DataFrame(r["sql"]["rows"]), width="stretch")
-                if len(r["sql"]["attempts"]) > 1:
-                    st.caption(f"Self-corrected after {len(r['sql']['attempts']) - 1} failed attempt(s)")
-            else:
-                st.caption("No SQL for this question.")
-        with tabs[1]:
-            for s in r.get("sources", []):
-                page = f", p. {s['page']}" if s.get("page") else ""
-                st.markdown(
-                    f"**[{s['chunk_id']}]** {s['title']} › {s['section']}{page} · `{s.get('source') or ''}`  \n"
-                    f"rrf {s['score']} · vector rank #{s['dense_rank']} · keyword rank #{s['keyword_rank']}"
+chat_tab, dash_tab = st.tabs(["💬 Assistant", "📈 Dashboard"])
+with dash_tab:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from dashboard_view import render_dashboard
+
+    render_dashboard(scope)
+
+with chat_tab:
+    for question, r in st.session_state.history:  # oldest first: newest answer sits just above the input
+        with st.chat_message("user"):
+            st.write(question)
+        with st.chat_message("assistant"):
+            if r.get("interpreted_as"):
+                st.caption(f"Interpreted as: _{r['interpreted_as']}_")
+            rv = r.get("review") or {}
+            unverified = rv.get("ungrounded_numbers") or []
+            badge = (
+                "✅ grounded in data & sources"
+                if rv.get("grounded", True)
+                else (
+                    f"ℹ️ {len(unverified)} derived number(s), see Review tab"
+                    if unverified
+                    else "ℹ️ reviewer note, see Review tab"
                 )
-                st.caption(s["text"][:400])
-        with tabs[2]:
-            st.caption("Independent checks run on every answer before it is shown.")
-            st.write(
-                {
-                    "grounded": rv.get("grounded"),
-                    "numbers not found verbatim in the data (usually totals or percentages the model computed)": unverified
-                    or "none",
-                    "invalid citations removed": rv.get("invalid_citations_removed") or "none",
-                    "PII masked": rv.get("pii_masked") or "none",
-                    "LLM judge": (rv.get("llm_judge") or {}),
-                }
             )
-        with tabs[3]:
-            t = r.get("trace") or {}
-            st.write(
-                f"{t.get('total_ms')} ms · tokens in/out {t.get('tokens', {}).get('input')}/"
-                f"{t.get('tokens', {}).get('output')}"
-            )
-            if t.get("spans"):
-                st.dataframe(
-                    pd.DataFrame(
-                        [
-                            {
-                                "span": s["name"],
-                                "ms": s["duration_ms"],
-                                "in": s["input_tokens"],
-                                "out": s["output_tokens"],
-                                "error": s["error"],
-                            }
-                            for s in t["spans"]
-                        ]
-                    ),
-                    width="stretch",
+            st.markdown(f"`route: {r['route']}`  {badge}")
+            st.markdown(r["answer"])
+            for w in r.get("warnings", []):
+                st.warning(w)
+            tabs = st.tabs(["SQL & data", "Sources", "Review", "Trace"])
+            with tabs[0]:
+                if r.get("sql"):
+                    st.code(r["sql"]["query"] or "", language="sql")
+                    if r.get("scope") and r["sql"].get("executed_query") not in (None, r["sql"]["query"]):
+                        with st.expander(f"Row-level scope applied: {r['scope']}"):
+                            st.code(r["sql"]["executed_query"], language="sql")
+                    if r["sql"].get("rows_truncated_to"):
+                        st.caption(f"Showing {r['sql']['rows_truncated_to']} of {r['sql']['row_count']} rows")
+                    if r["sql"]["rows"]:
+                        st.dataframe(pd.DataFrame(r["sql"]["rows"]), width="stretch")
+                    if len(r["sql"]["attempts"]) > 1:
+                        st.caption(f"Self-corrected after {len(r['sql']['attempts']) - 1} failed attempt(s)")
+                else:
+                    st.caption("No SQL for this question.")
+            with tabs[1]:
+                for s in r.get("sources", []):
+                    page = f", p. {s['page']}" if s.get("page") else ""
+                    st.markdown(
+                        f"**[{s['chunk_id']}]** {s['title']} › {s['section']}{page} · `{s.get('source') or ''}`  \n"
+                        f"rrf {s['score']} · vector rank #{s['dense_rank']} · keyword rank #{s['keyword_rank']}"
+                    )
+                    st.caption(s["text"][:400])
+            with tabs[2]:
+                st.caption("Independent checks run on every answer before it is shown.")
+                st.write(
+                    {
+                        "grounded": rv.get("grounded"),
+                        "numbers not found verbatim in the data (usually totals or percentages the model computed)": unverified
+                        or "none",
+                        "invalid citations removed": rv.get("invalid_citations_removed") or "none",
+                        "PII masked": rv.get("pii_masked") or "none",
+                        "LLM judge": (rv.get("llm_judge") or {}),
+                    }
                 )
+            with tabs[3]:
+                t = r.get("trace") or {}
+                st.write(
+                    f"{t.get('total_ms')} ms · tokens in/out {t.get('tokens', {}).get('input')}/"
+                    f"{t.get('tokens', {}).get('output')}"
+                )
+                if t.get("spans"):
+                    st.dataframe(
+                        pd.DataFrame(
+                            [
+                                {
+                                    "span": s["name"],
+                                    "ms": s["duration_ms"],
+                                    "in": s["input_tokens"],
+                                    "out": s["output_tokens"],
+                                    "error": s["error"],
+                                }
+                                for s in t["spans"]
+                            ]
+                        ),
+                        width="stretch",
+                    )

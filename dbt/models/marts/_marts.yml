@@ -14,20 +14,41 @@ models:
   - name: fct_mrr_monthly
     description: Account x month MRR.
     tests:
+      - expression_is_true:
+          arguments: {expression: "mrr >= 0"}
       - dbt_utils_free_unique_combo:
           arguments:
             columns: [account_id, month_start]
   - name: fct_support_tickets
+    tests:
+      - row_count_matches:            # fan-out guard: one row per ticket after the SCD2 + account joins
+          arguments: {compare_model: ref('stg_support_tickets')}
     columns:
       - name: ticket_id
         tests: [unique, not_null]
       - name: first_response_target_minutes
-        tests: [not_null]
+        tests: [not_null]               # every (tier, priority) maps to the sla_targets seed
+      - name: sla_tier
+        tests:
+          - accepted_values:
+              arguments: {values: ["Standard", "Priority", "Premium"]}
   - name: fct_invoices
+    tests:
+      - row_count_matches:
+          arguments: {compare_model: ref('stg_invoices')}
+      - expression_is_true:
+          arguments: {expression: "days_to_pay is null or days_to_pay >= 0"}
     columns:
       - name: invoice_id
         tests: [unique, not_null]
   - name: mart_account_health
+    tests:
+      - row_count_matches:            # one row per active account
+          arguments: {compare_model: ref('dim_accounts'), compare_filter: "is_active"}
+      - expression_is_true:
+          arguments: {expression: "health_score between 0 and 100"}
+      - expression_is_true:           # null propagation guard: missing usage can't read as healthy
+          arguments: {expression: "not (usage_data_status = 'no_usage_data' and risk_status = 'healthy')"}
     columns:
       - name: account_id
         tests: [unique, not_null]

@@ -93,14 +93,57 @@ Orchestrated as a **LangGraph `StateGraph`**: SQL and RAG branches fan out **in 
 | **Text-to-SQL** | Schema context from a YAML **semantic layer** (descriptions, sample values, joins, metric definitions); **dynamic few-shot** retrieval (BM25 over curated Q→SQL pairs); **self-correction loop** feeds DB/validation errors back to the LLM (bounded retries) |
 | **SQL safety** | Four layers: `sqlglot` AST checks (single read-only `SELECT`, **table allowlist**, **PII-column blocking**, no `pg_read_file`/`pg_sleep`/`set_config`/file readers, automatic `LIMIT`) → a dedicated **`ai_readonly` Postgres role** with SELECT on `marts` + `rag` only (it cannot even see `raw`) → **read-only transactions** → **statement timeout**. Safety violations are refused, never retried |
 | **Hybrid RAG** | **PDF ingestion** (pypdf) with footer stripping, numbered-heading detection and **page numbers on every chunk** → contextual chunk headers → **pgvector** (HNSW, cosine `<=>`) + **Postgres full-text search** (weighted `tsvector`, GIN, `ts_rank_cd`) → **Reciprocal Rank Fusion** → rerank |
-| **Agentic orchestration** | LangGraph: input guard → LLM router (sql / rag / hybrid / out-of-scope, with question decomposition) → parallel agents → synthesizer → reviewer |
+| **Agentic orchestration** | LangGraph: input guard → **follow-up rewriting** (multi-turn) → LLM router (sql / rag / hybrid / out-of-scope, with question decomposition) → parallel agents → synthesizer → reviewer |
+| **Row-level security** | A CSM sees only their own accounts, in chat and on the dashboard: every account-level table reference in the generated SQL (FROM, JOIN, CTE, subquery, UNION) is rewritten to a filtered subquery *after* validation, so no prompt can remove it |
+| **BI dashboard** | KPI tiles, MRR by segment with drill-down, MRR trend; drill-downs provably add up to their tiles, empty states for impossible filters, outlier capping, freshness badge, same access scope as the chat |
 | **Grounding & guardrails** | Citations validated against retrieved chunks; **numeric grounding check** (every number in the answer must appear in the SQL result or docs); optional **LLM-as-judge**; prompt-injection detection on questions **and retrieved documents**; output **PII masking** |
 | **LLMOps** | Provider-agnostic LLM layer (**Anthropic, OpenAI, Amazon Bedrock, Ollama**, mock); pluggable embeddings (hashing, sentence-transformers, OpenAI, Bedrock Titan); per-step **tracing** (latency, tokens) persisted to JSONL |
 | **Evaluation** | 30-case labeled eval set: routing accuracy, **SQL execution accuracy** (result-set equality, not string match), **retrieval hit@k / MRR**, citation rate, **safety block rate**, p50/p95 latency; **quality gates in CI** |
-| **Data engineering** | ELT into Postgres (`COPY` into `raw`), **dbt** staging → intermediate → marts with seeds and generic + custom **data tests**; models are **cross-database** (`dbt.datediff`, recursive date spine) and produce identical numbers on Postgres and DuckDB |
+| **Data engineering** | ELT into Postgres (`COPY` into `raw`), **dbt** staging → intermediate → marts with seeds and generic + custom **data tests** (keys, relationships, enums, **SCD2 overlap**, **fan-out row-count guards**, null-propagation, UTC contract); models are **cross-database** (`dbt.datediff`, recursive date spine) and produce identical numbers on Postgres and DuckDB |
 | **Cloud & deployment** | **Neon** serverless Postgres; least-privilege roles (`etl_admin` / `ai_readonly`); a **deploy-data** GitHub Action rebuilds the production warehouse and vector index; **Streamlit Community Cloud** hosts the demo with a per-session question cap |
 | **Serving** | **FastAPI** (`/ask`, `/schema`, `/health`, optional API-key auth), **Streamlit** chat UI with SQL / sources / trace tabs, CLI |
 | **DevOps** | **GitHub Actions**: lint → dbt build → tests → eval gate on **both DuckDB and a pgvector service container** → Docker build + container smoke test; a manual **real-LLM eval** workflow posts a scorecard; docker-compose brings up Postgres + pgvector, the API and the UI |
+
+---
+
+## Edge cases and how each is handled
+
+Every row has a test. The dbt ones are proven by building on **deliberately corrupted data** (`tests/test_dbt_contracts.py`) and checking each problem is caught.
+
+**dbt / medallion layer**
+
+| Edge case | Handling | Test |
+|---|---|---|
+| Join fan-out (duplicate dimension key) | `unique` on every staging key + `row_count_matches` on each fact vs its driving model | corrupted build: duplicate account → both tests fail |
+| SCD2 overlapping validity ranges | `no_overlapping_ranges` on subscriptions; SLA lookup prefers the plan in force on the ticket date, falls back to the latest earlier one (not a default tier) | corrupted build: overlapping period caught |
+| Unmapped enum values | `accepted_values` on priority, status, segment, tier; `not_null` on the SLA target catches a priority with no policy row | corrupted build: `P0` caught twice |
+| Division by zero / null propagation | `nullif` on every ratio; no recent usage is a 100% drop, not "unknown"; accounts with no usage can't score "healthy" (`expression_is_true`) | corrupted build: usage removed → `watch`, not `healthy` |
+| Time-zone mismatch | raw extracts read as text on both engines; `to_utc` macro converts offsets (`+02:00`, `Z`) instead of truncating them; singular test on both engines | corrupted build: `01:30+02:00` → `23:30` previous UTC day |
+| Incremental boundaries | marts are full-refresh by design (small); the streaming pipeline owns incremental logic and recomputes every window a late event touches ([pipeline repo](https://github.com/SaiNandan1998/saas-realtime-data-pipeline)) | pipeline `test_very_late_event_*` |
+
+**AI chatbot**
+
+| Edge case | Handling | Test |
+|---|---|---|
+| Ambiguous business terms (revenue, active, churn, last month) | documented default applied **and stated** in the answer | `test_ambiguous_terms_get_a_stated_default` |
+| Unanswerable (NPS, CAC, sales pipeline, HR) | declined without running SQL, with the closest available data; the SQL model can also return `CANNOT_ANSWER` | `test_untracked_data_*`, `test_model_saying_cannot_answer_is_respected` |
+| Vague / out-of-scope / oversized | clarifying question with options; out-of-scope reply; >2,000 chars rejected before any LLM call | `test_vague_*`, `test_out_of_scope_question`, `test_oversized_*` |
+| Prompt injection & SQL mutation | blocked on input, on retrieved documents and on rewritten follow-ups; 11 attack queries (multi-statement, CTE `DELETE`, commented `UPDATE`, file readers, catalog access, quoted PII, `x.*`) never run | `test_mutation_exfiltration_and_pii_attempts_never_run`, `test_prompt_injection_blocked` |
+| Row-level security | CSM scope enforced by query rewrite; bypass attempts (`csm_owner <>`, CTEs, subqueries) return 0 rows | `test_rls_*` (DuckDB and Postgres) |
+| PII leaks | hidden from the prompt, blocked by the guardrail, masked in output, **and refused by Postgres column grants** even for `SELECT *` | `test_pii_columns_refused_by_the_database_itself` |
+| Multi-turn context drift | follow-ups rewritten to a standalone question shown as "Interpreted as …"; topic changes don't inherit filters; only the last 3 turns are used | `test_follow_up_*`, `test_topic_change_*`, `test_only_recent_turns_are_used` |
+| Empty result sets | answered from the data, not narrated by the model, e.g. "region = 'Mars' doesn't exist. Valid values: APAC, EMEA …" (scoped, so it never lists another CSM's accounts) | `test_empty_result_*` |
+| Large payloads | `LIMIT` capped at 200; results that hit the cap are flagged; API returns 50 rows plus the total | `test_large_result_is_capped_and_flagged` |
+
+**BI dashboard**
+
+| Edge case | Handling | Test |
+|---|---|---|
+| Filter cross-interactions / empty states | filters validated against existing values, AND-combined; impossible combinations show an explicit empty state | `test_impossible_filter_combination_*` |
+| Double counting on drill-down | revenue always at account grain; drill-down rows sum to the tile, tiles to the KPI, for every filter combination and user | `test_drilldowns_add_up_under_every_filter_combination` |
+| Stale cache vs pipeline latency | 60 s cache, "queried at" stamp, refresh button, stale-feed warning after 15 min | `test_freshness_flags_a_stalled_pipeline` |
+| Extreme outliers | Tukey fences; outliers capped in the chart with a note, exact values in the table | `test_outliers_are_flagged_and_capped` |
+| Permission mismatches | dashboard and chat use the same scope and return the same ARR per user; filter options only show values the user can see | `test_dashboard_and_chatbot_agree_for_the_same_user` |
 
 ---
 
@@ -226,17 +269,18 @@ LLM output varies between runs. Re-run the workflow to see the spread.
 │   └── source/                   # markdown sources the PDFs are rendered from (scripts/build_pdfs.py)
 ├── sql/postgres_setup.sql        # schemas, pgvector, least-privilege ai_readonly role
 ├── src/assistant/
-│   ├── agent/                    # LangGraph graph, prompts, factory
-│   ├── sql/                      # semantic layer, guardrails, Text-to-SQL, warehouse
+│   ├── agent/                    # LangGraph graph, prompts, factory, edge_cases (ambiguity, empty results ...)
+│   ├── bi/                       # dashboard metrics with consistency checks
+│   ├── sql/                      # semantic layer, guardrails, row-level scope, Text-to-SQL, warehouse
 │   ├── rag/                      # PDF/markdown chunking, embeddings, pgvector + FTS / DuckDB stores, hybrid retriever
 │   ├── llm/                      # Anthropic / OpenAI / Bedrock / Ollama / mock
 │   ├── guardrails/               # PII masking, prompt-injection detection
 │   ├── observability/            # tracing spans
 │   ├── api/                      # FastAPI service
 │   └── cli.py, bootstrap.py, load_raw.py, ingest.py
-├── ui/streamlit_app.py
+├── ui/streamlit_app.py, dashboard_view.py
 ├── evals/                        # dataset + harness with CI gates
-├── tests/                        # guardrails, PDF chunking, self-correction, agent, API, Postgres integration
+├── tests/                        # guardrails, chunking, agent, API, chat + BI edge cases, dbt contracts, Postgres
 ├── Dockerfile, docker-compose.yml, Makefile
 └── .github/workflows/            # ci.yml · deploy-data.yml (Neon) · eval-llm.yml
 ```
@@ -252,7 +296,6 @@ LLM output varies between runs. Re-run the workflow to see the spread.
 
 ## Roadmap
 
-- Conversation memory and follow-up question rewriting
 - Cross-encoder reranker and query expansion (HyDE)
 - Export traces to OpenTelemetry / Langfuse; LLM response caching
 - Snowflake adapter (dbt-snowflake + Cortex embeddings / Cortex Search)

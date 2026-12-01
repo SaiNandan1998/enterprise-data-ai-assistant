@@ -174,6 +174,20 @@ class MockLLM(LLMClient):
             parts.append("Per policy: " + " ".join(ranked) + f" [{cid}]")
         return "\n\n".join(parts) or "I don't have enough information in the provided context to answer that."
 
+    # ---------------------------------------------------------------- multi-turn
+    FOLLOW_UP = re.compile(
+        r"^\s*(what about|how about|and\b|also\b|only\b|same\b|now\b|break (it|that|this) down|"
+        r"for (just|only)\b|what if|those|them|that one|by (segment|region|plan|month))",
+        re.I,
+    )
+
+    def _condense(self, system, user):
+        q = user.split("NEW MESSAGE:", 1)[-1].strip()
+        prev = re.findall(r"^User: (.+)$", user, re.M)
+        if prev and self.FOLLOW_UP.search(q):
+            return json.dumps({"standalone_question": f"{prev[-1].rstrip('?. ')}, {q}", "is_follow_up": True})
+        return json.dumps({"standalone_question": q, "is_follow_up": False})
+
     # ---------------------------------------------------------------- review
     def _review(self, system, user):
         return json.dumps({"grounded": True, "issues": []})

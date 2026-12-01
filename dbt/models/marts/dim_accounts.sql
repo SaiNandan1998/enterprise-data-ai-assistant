@@ -1,3 +1,5 @@
+{{ config(post_hook="{{ grant_non_pii_select(this, ['admin_email', 'admin_phone']) }}") }}
+
 with latest_sub as (
     select *, row_number() over (partition by account_id order by start_date desc) as rn
     from {{ ref('int_subscriptions_enriched') }}

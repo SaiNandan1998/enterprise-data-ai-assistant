@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from assistant import __version__
 from assistant.agent.factory import get_assistant
 from assistant.config import get_settings
+from assistant.sql.scope import AccessScope
 from assistant.sql.semantic import load_semantic_model
 
 app = FastAPI(
@@ -27,18 +28,29 @@ def require_key(x_api_key: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="invalid API key")
 
 
+class Turn(BaseModel):
+    question: str = Field(..., max_length=2000)
+    answer: str | None = Field(default=None, max_length=4000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(
         ...,
         min_length=3,
-        max_length=1000,
+        max_length=2000,
         examples=["Which Enterprise accounts breached SLA in October 2026 and what credits apply?"],
     )
+    history: list[Turn] = Field(default_factory=list, max_length=10, description="Earlier turns, oldest first")
+    # Demo only: in production the scope comes from the caller's SSO identity, never from the request body.
+    csm_owner: str | None = Field(default=None, max_length=100, description="Restrict rows to this CSM's accounts")
     include_trace: bool = True
 
 
 class AskResponse(BaseModel):
     question: str
+    interpreted_as: str | None = None
+    scope: str | None = None
+    assumptions: list[str] = []
     route: str | None
     route_reason: str | None
     answer: str | None
@@ -83,7 +95,8 @@ def schema() -> dict:
 def ask(req: AskRequest) -> AskResponse:
     t0 = time.perf_counter()
     try:
-        r = get_assistant().ask(req.question)
+        scope = AccessScope(f"CSM: {req.csm_owner} (own accounts only)", req.csm_owner) if req.csm_owner else None
+        r = get_assistant().ask(req.question, [t.model_dump() for t in req.history], scope)
     except FileNotFoundError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
     if not req.include_trace:

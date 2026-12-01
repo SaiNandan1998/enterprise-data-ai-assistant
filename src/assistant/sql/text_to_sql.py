@@ -15,10 +15,12 @@ from assistant.llm.base import LLMClient
 from assistant.observability.tracing import Trace
 from assistant.rag.text import tokenize
 from assistant.sql.guardrails import SQLGuardrailError, validate_sql
+from assistant.sql.scope import UNRESTRICTED, AccessScope, apply_scope
 from assistant.sql.semantic import SemanticModel
 from assistant.sql.warehouse import QueryResult
 
 _SQL_BLOCK = re.compile(r"```(?:sql)?\s*(.+?)```", re.S | re.I)
+_CANNOT = re.compile(r"CANNOT_ANSWER\s*:?\s*(.*)", re.I)
 
 
 def extract_sql(text: str) -> str:
@@ -33,6 +35,10 @@ class SQLOutcome:
     error: str | None = None
     blocked: bool = False
     attempts: list[dict] = field(default_factory=list)
+    unanswerable: str | None = None  # model says the schema can't answer this (reason)
+    executed_sql: str | None = None  # what actually ran, after the row-level scope rewrite
+    scope: str = UNRESTRICTED.label
+    truncated: bool = False  # result hit the row cap: totals over the shown rows are incomplete
 
 
 def _tables_in(sql: str) -> set[str]:
@@ -81,8 +87,11 @@ class TextToSQL:
         engine = "PostgreSQL" if dialect == "postgres" else "DuckDB"
         self.system = SQL_SYSTEM.format(schema=semantic.render(dialect)).replace("DuckDB SQL", f"{engine} SQL")
 
-    def run(self, question: str, trace: Trace) -> SQLOutcome:
-        out = SQLOutcome()
+    def query_scoped(self, sql: str, scope: AccessScope = UNRESTRICTED):
+        return self.wh.query(apply_scope(sql, scope, self.sem, self.dialect))
+
+    def run(self, question: str, trace: Trace, scope: AccessScope = UNRESTRICTED) -> SQLOutcome:
+        out = SQLOutcome(scope=scope.label)
         examples = self.fs.top(question)
         ex_text = "\n\n".join(
             f"### Example\nQ: {e['question']}\nSQL:\n```sql\n{e['sql'].strip()}\n```" for e in examples
@@ -96,6 +105,10 @@ class TextToSQL:
                 sp.input_tokens, sp.output_tokens = r.input_tokens, r.output_tokens
                 candidate = extract_sql(r.text)
                 sp.metadata["sql"] = candidate
+            if m := _CANNOT.search(candidate if "CANNOT_ANSWER" in candidate.upper() else ""):
+                out.unanswerable = m.group(1).strip(" -") or "the schema has no data for this"
+                out.attempts.append({"attempt": attempt, "sql": candidate, "status": "unanswerable"})
+                return out
             record = {"attempt": attempt, "sql": candidate}
             try:
                 with trace.span("sql.guardrail"):
@@ -107,10 +120,12 @@ class TextToSQL:
                         self.sem.tables_with_pii,
                         self.dialect,
                     )
-                with trace.span("sql.execute", tables=v.tables) as sp:
-                    res = self.wh.query(v.sql)
+                with trace.span("sql.execute", tables=v.tables, scope=scope.label) as sp:
+                    executed = apply_scope(v.sql, scope, self.sem, self.dialect)
+                    res = self.wh.query(executed)
                     sp.metadata["rows"] = res.row_count
-                out.sql, out.result, out.error = v.sql, res, None
+                out.sql, out.result, out.error, out.executed_sql = v.sql, res, None, executed
+                out.truncated = res.row_count >= self.max_rows
                 out.attempts.append(record | {"status": "ok"})
                 return out
             except SQLGuardrailError as e:

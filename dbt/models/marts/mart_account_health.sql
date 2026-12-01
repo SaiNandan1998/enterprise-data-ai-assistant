@@ -30,8 +30,17 @@ scored as (
         a.account_id, a.account_name, a.segment, a.region, a.csm_owner, a.current_plan, a.current_mrr,
         round(u.avg_users_last_4w, 1)  as avg_users_last_4w,
         round(u.avg_users_prior_4w, 1) as avg_users_prior_4w,
-        round(100.0 * (u.avg_users_last_4w - u.avg_users_prior_4w) / nullif(u.avg_users_prior_4w, 0), 1)
+        -- null-safe: no usage rows in the last 4 weeks after having some before is a 100% drop,
+        -- not "unknown"; a 0 baseline can't produce a percentage (division by zero -> null + status)
+        round(100.0 * (coalesce(u.avg_users_last_4w, 0) - u.avg_users_prior_4w)
+              / nullif(u.avg_users_prior_4w, 0), 1)
                                        as usage_change_pct,
+        case
+            when u.account_id is null
+              or (u.avg_users_last_4w is null and u.avg_users_prior_4w is null) then 'no_usage_data'
+            when coalesce(u.avg_users_prior_4w, 0) = 0 then 'no_baseline'
+            else 'ok'
+        end                            as usage_data_status,
         coalesce(t.tickets_90d, 0)      as tickets_90d,
         coalesce(t.sla_breaches_90d, 0) as sla_breaches_90d,
         round(t.avg_csat_90d, 2)        as avg_csat_90d,
@@ -47,14 +56,16 @@ select
     *,
     greatest(0, least(100,
         100
-        - case when usage_change_pct < -20 then 35 when usage_change_pct < -5 then 15 else 0 end
+        - case when usage_change_pct < -20 then 35 when usage_change_pct < -5 then 15
+               when usage_data_status = 'no_usage_data' then 15 else 0 end
         - least(sla_breaches_90d, 5) * 5
         - case when avg_csat_90d < 3 then 15 else 0 end
         - overdue_invoices * 10
     )) as health_score,
     case
         when usage_change_pct < -20 or overdue_invoices > 0 or sla_breaches_90d >= 3 then 'at_risk'
-        when usage_change_pct < -5 or sla_breaches_90d >= 1 then 'watch'
+        -- missing usage must never read as healthy: a null comparison is false, which would fall through
+        when usage_change_pct < -5 or sla_breaches_90d >= 1 or usage_data_status = 'no_usage_data' then 'watch'
         else 'healthy'
     end as risk_status
 from scored

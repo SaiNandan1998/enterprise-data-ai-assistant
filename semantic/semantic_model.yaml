@@ -225,3 +225,44 @@ glossary:
     meaning: "ops.dq_results for the latest run (ORDER BY checked_at DESC) and max(last_event_ts) from realtime.account_usage_5min"
   - term: "churned"
     meaning: "is_active = false; churn month = date_trunc('month', churn_date)"
+
+# Terms that mean different things to different teams. When one appears without a qualifier, the
+# assistant applies the default below AND states the assumption in the answer, so a reader can't
+# mistake MRR for invoiced cash, or "active" for "logged in".
+ambiguous_terms:
+  - term: revenue
+    pattern: "\\brevenue\\b"
+    unless: ["invoice", "invoiced", "billed", "collected", "cash", "recurring", "mrr", "arr"]
+    assumption: "revenue = recurring revenue (MRR; ARR = 12 x MRR). Invoiced or collected amounts come from invoices; ask for those explicitly."
+  - term: active
+    pattern: "\\bactive (accounts?|customers?|clients?)\\b"
+    unless: ["active users", "usage", "logged in"]
+    assumption: "active account = has a current subscription (is_active), not product usage. For usage, ask about active users."
+  - term: churn
+    pattern: "\\bchurn(ed|s)?\\b"
+    unless: ["revenue churn", "mrr churn", "net revenue retention", "nrr"]
+    assumption: "churn = logo churn (accounts whose subscription ended), not revenue churn."
+  - term: last month
+    pattern: "\\b(last|previous) month\\b"
+    unless: []
+    assumption: "last month = October 2026 (the warehouse is as of 2026-10-31)."
+
+# Questions the warehouse can't answer. Answering them from the closest table would be a confident
+# wrong answer, so the assistant says the data isn't tracked and points to what is.
+not_available:
+  - topic: NPS
+    pattern: "\\b(nps|net promoter)\\b"
+    closest: "CSAT scores on support tickets (avg_csat_90d in account health)"
+  - topic: customer acquisition cost / marketing spend
+    pattern: "\\b(cac|acquisition cost|marketing spend|ad spend|cost per lead)\\b"
+    closest: "new accounts by month (customer_since) and MRR"
+  - topic: sales pipeline / leads / opportunities
+    pattern: "\\b(pipeline|leads?|opportunit(y|ies)|win rate|quota)\\b"
+    unless_any: ["data pipeline", "streaming pipeline", "pipeline health", "the pipeline"]
+    closest: "current customers, plans and MRR"
+  - topic: employee / HR data
+    pattern: "\\b(salary|salaries|headcount|employees?|payroll)\\b"
+    closest: "CSM ownership of accounts (csm_owner)"
+  - topic: stock price / financial forecasts
+    pattern: "\\b(stock|share price|forecast|projection)\\b"
+    closest: "historical MRR trend (fct_mrr_monthly)"

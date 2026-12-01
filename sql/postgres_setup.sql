@@ -26,3 +26,19 @@ GRANT USAGE ON SCHEMA marts, rag TO ai_readonly;
 GRANT SELECT ON ALL TABLES IN SCHEMA marts, rag TO ai_readonly;
 ALTER DEFAULT PRIVILEGES IN SCHEMA marts GRANT SELECT ON TABLES TO ai_readonly;
 ALTER DEFAULT PRIVILEGES IN SCHEMA rag GRANT SELECT ON TABLES TO ai_readonly;
+
+-- PII: the blanket grant above includes every column, so narrow it again for tables with PII columns.
+-- ai_readonly may read every column of marts.dim_accounts except admin_email / admin_phone; even a query
+-- that slipped past the app's SQL guardrail is refused by the database. (dbt re-applies the same rule in
+-- a post-hook whenever it rebuilds the table.)
+DO $$
+DECLARE cols text;
+BEGIN
+  IF to_regclass('marts.dim_accounts') IS NOT NULL THEN
+    SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) INTO cols
+    FROM information_schema.columns
+    WHERE table_schema = 'marts' AND table_name = 'dim_accounts' AND column_name NOT IN ('admin_email', 'admin_phone');
+    EXECUTE 'REVOKE SELECT ON marts.dim_accounts FROM ai_readonly';
+    EXECUTE format('GRANT SELECT (%s) ON marts.dim_accounts TO ai_readonly', cols);
+  END IF;
+END $$;

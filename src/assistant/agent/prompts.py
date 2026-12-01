@@ -17,6 +17,9 @@ Rules:
 - Read-only SELECT (CTEs allowed). Never modify data. Never select PII columns.
 - Prefer the mart that already has the metric; follow the metric definitions exactly.
 - "Last month" / "this year" are relative to the as-of date in the schema.
+- If the schema has no data that answers the question, do not approximate with a different metric:
+  return ```sql\n-- CANNOT_ANSWER: <what is missing>\n``` instead.
+- For questions that would return many rows, aggregate or rank (with a LIMIT) rather than listing everything.
 - Return the SQL in a ```sql code block, nothing else.
 
 SCHEMA:
@@ -49,6 +52,19 @@ SQL RESULT ({row_count} rows):
 <documents>
 {documents}
 </documents>"""
+
+CONDENSE_SYSTEM = """TASK: CONDENSE
+You turn a follow-up message in a chat about Lumora Analytics' data into a standalone question.
+- If the new message depends on earlier turns ("what about Enterprise?", "and last quarter?", "break that down by region"),
+  rewrite it as one complete question that keeps the earlier subject and applies the new constraint.
+- If the new message is already self-contained or changes topic, return it unchanged. Never carry over
+  filters from an unrelated earlier question.
+Reply with JSON only: {"standalone_question": "...", "is_follow_up": true|false}"""
+
+CONDENSE_USER = """CONVERSATION (oldest first):
+{history}
+
+NEW MESSAGE: {question}"""
 
 REVIEW_SYSTEM = """TASK: REVIEW
 You are a strict reviewer. Check whether the ANSWER is fully supported by the CONTEXT.

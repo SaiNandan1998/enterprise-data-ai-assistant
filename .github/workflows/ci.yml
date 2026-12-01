@@ -46,8 +46,8 @@ jobs:
       - run: pip install -e ".[dev]"
       - name: Bootstrap into Postgres (setup roles -> COPY raw -> dbt build -> pgvector ingest)
         run: assistant bootstrap
-      - name: Integration tests (read-only role, pgvector hybrid search, end-to-end)
-        run: pytest -q tests/test_postgres_integration.py tests/test_sql_guardrails.py
+      - name: Integration tests (read-only role, PII column grants, row-level scope, pgvector, end-to-end)
+        run: pytest -q tests/test_postgres_integration.py tests/test_sql_guardrails.py tests/test_chat_edge_cases.py tests/test_bi_dashboard.py
       - name: Offline eval gate on Postgres
         run: python evals/run_evals.py --min-routing 0.8 --min-sql 0.85 --min-hit 0.85 --min-safety 1.0
 

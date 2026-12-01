@@ -5,9 +5,11 @@ sources:
     schema: raw
     description: >
       Raw CSV extracts from scripts/generate_data.py (synthetic). On duckdb they are read straight from
-      the CSV files (external_location); on postgres they are COPY-loaded into schema raw.
+      the CSV files (external_location); on postgres they are COPY-loaded into schema raw. Both engines read
+      every column as text (all_varchar): type inference can silently drop a timestamp's UTC offset, so
+      typing happens explicitly in staging.
     meta:
-      external_location: "read_csv_auto('{{ env_var('RAW_DATA_DIR', '../data/raw') }}/{name}.csv', header=true)"
+      external_location: "read_csv('{{ env_var('RAW_DATA_DIR', '../data/raw') }}/{name}.csv', header=true, all_varchar=true)"
     tables:
       - name: accounts
       - name: plans
